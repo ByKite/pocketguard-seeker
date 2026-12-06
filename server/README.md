@@ -4,7 +4,7 @@ PocketGuard is a Solana Seeker mobile app that monitors on-chain pool liquidity 
 
 This directory contains the production backend proxy deployed at https://pocketguard.thecode.blog. Keeping the CoinGecko Analyst API key on this server prevents any key exposure inside the compiled Android APK.
 
-The native Kotlin Jetpack Compose + MWA Android client lives in its own Gradle workspace (`../android`), generated from `npx solana-mobile@latest create` (`kotlin-compose-minimal`) and connected to this backend.
+The native Kotlin Jetpack Compose + MWA Android client lives in its own Gradle workspace (`D:\myStudy\AndroidProjects\pocketguard-seeker`), generated from `npx solana-mobile@latest create` (`kotlin-compose-minimal`) and connected to this backend.
 
 Data by CoinGecko API.
 

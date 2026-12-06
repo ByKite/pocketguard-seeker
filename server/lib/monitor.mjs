@@ -26,8 +26,11 @@ const alertsByDevice = new Map();
 const lastPoolSnapshots = new Map();
 const seenWhaleTxByMint = new Map();
 const alertCooldowns = new Map();
+const priorityDevices = new Set();
 
 let pollCursor = 0;
+let priorityPollCursor = 0;
+let pollCycleTick = 0;
 
 export const alertBus = new EventEmitter();
 alertBus.setMaxListeners(200);
@@ -38,6 +41,20 @@ function assertValidDeviceId(raw) {
     throw new Error('Invalid authenticated deviceId');
   }
   return id;
+}
+
+export function setDevicePriority(deviceId, isPriority) {
+  const id = assertValidDeviceId(deviceId);
+  if (isPriority) {
+    priorityDevices.add(id);
+  } else {
+    priorityDevices.delete(id);
+  }
+  return priorityDevices.has(id);
+}
+
+export function isDevicePriority(deviceId) {
+  return priorityDevices.has(assertValidDeviceId(deviceId));
 }
 
 export function getRules(deviceId) {
@@ -208,15 +225,21 @@ export async function triggerTestDrill({
   });
 }
 
-function selectRotatingBatch(allMints, batchSize) {
+function selectRotatingBatch(allMints, batchSize, priorityOnly = false) {
   if (allMints.length === 0) return [];
   const count = Math.min(batchSize, allMints.length);
-  const start = pollCursor % allMints.length;
+  const currentCursor = priorityOnly ? priorityPollCursor : pollCursor;
+  const start = currentCursor % allMints.length;
   const batch = [];
   for (let i = 0; i < count; i += 1) {
     batch.push(allMints[(start + i) % allMints.length]);
   }
-  pollCursor = (start + count) % allMints.length;
+  const nextCursor = (start + count) % allMints.length;
+  if (priorityOnly) {
+    priorityPollCursor = nextCursor;
+  } else {
+    pollCursor = nextCursor;
+  }
   return batch;
 }
 
@@ -225,17 +248,19 @@ export async function runMonitorTick({
   fetchPoolsFn = fetchTokenPools,
   fetchTradesFn = fetchPoolTrades,
   cooldownMs = ALERT_COOLDOWN_MS,
+  priorityOnly = false,
 } = {}) {
   const watchedMintsSet = new Set();
-  for (const rules of rulesByDevice.values()) {
+  for (const [deviceId, rules] of rulesByDevice.entries()) {
+    if (priorityOnly && !priorityDevices.has(deviceId)) continue;
     for (const r of rules) {
       if (r.enabled) watchedMintsSet.add(r.tokenMint);
     }
   }
-  if (watchedMintsSet.size === 0) return { checkedMints: [], emittedAlerts: [] };
+  if (watchedMintsSet.size === 0) return { checkedMints: [], emittedAlerts: [], priorityOnly };
 
   const sortedMints = Array.from(watchedMintsSet).sort();
-  const batch = selectRotatingBatch(sortedMints, batchSize);
+  const batch = selectRotatingBatch(sortedMints, batchSize, priorityOnly);
   const emittedAlerts = [];
   const nowMs = Date.now();
 
@@ -256,6 +281,7 @@ export async function runMonitorTick({
       const matchedEntries = [];
       let needsTradesCheck = false;
       for (const [deviceId, rules] of rulesByDevice.entries()) {
+        if (priorityOnly && !priorityDevices.has(deviceId)) continue;
         const rule = rules.find((r) => r.enabled && r.tokenMint === mint);
         if (!rule) continue;
         matchedEntries.push({ deviceId, rule });
@@ -349,16 +375,23 @@ export async function runMonitorTick({
     }
   }
 
-  return { checkedMints: batch, emittedAlerts };
+  return { checkedMints: batch, emittedAlerts, priorityOnly };
 }
 
 let pollTimer = null;
 
 export function startMonitorLoop() {
   if (pollTimer) return;
+  // Base tick runs every 10s: SGT/$SKR priority devices poll every 10s, standard devices every 30s (every 3rd tick).
   pollTimer = setInterval(() => {
-    runMonitorTick().catch(() => {});
-  }, 30_000);
+    pollCycleTick += 1;
+    const isFullCycle = pollCycleTick % 3 === 0;
+    if (isFullCycle) {
+      runMonitorTick({ priorityOnly: false }).catch(() => {});
+    } else if (priorityDevices.size > 0) {
+      runMonitorTick({ priorityOnly: true }).catch(() => {});
+    }
+  }, 10_000);
   pollTimer.unref?.();
 }
 
@@ -367,6 +400,9 @@ export function getMonitorStats() {
   for (const r of rulesByDevice.values()) totalRules += r.length;
   return {
     activeDevices: rulesByDevice.size,
+    priorityDevices: priorityDevices.size,
+    standardIntervalSec: 30,
+    priorityIntervalSec: 10,
     totalRules,
     trackedSnapshots: lastPoolSnapshots.size,
     pollCursor,
@@ -379,5 +415,8 @@ export function resetMonitorStateForTests() {
   lastPoolSnapshots.clear();
   seenWhaleTxByMint.clear();
   alertCooldowns.clear();
+  priorityDevices.clear();
   pollCursor = 0;
+  priorityPollCursor = 0;
+  pollCycleTick = 0;
 }

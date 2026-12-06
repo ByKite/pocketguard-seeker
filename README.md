@@ -33,10 +33,10 @@ No CoinGecko API key is bundled in the Android APK. All market and on-chain quer
 
 - `GET /onchain/pools/megafilter` and `/onchain/networks/solana/tokens/{mint}/pools` feed the Shield watchlist led by `$SKR` (`SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3`), resolving the target token's exact base or quote side price and filtering homoglyph spoof tokens and inflated reserve outliers.
 - `GET /onchain/networks/solana/tokens/{mint}/info`, `/pools`, `/top_holders`, and `/onchain/networks/solana/pools/{pool}/trades` compute the 4-point risk audit (pool liquidity depth, Top-10 holder concentration, mint and freeze authorities, and whale sell share) and feed the live proof drawer.
-- `GET /onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}` supplies short-window candles for token detail charts.
+- `GET /onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}?token=base|quote` supplies target-side short-window candles for token detail charts.
 - `GET /onchain/search/pools` backs search by symbol or mint address.
 
-When an upstream feed is missing or times out, both the server and Android client degrade the grade to `DEGRADED` or `UNKNOWN` instead of showing `SAFE`.
+When an upstream feed is missing or times out, both the server and Android client degrade the grade to `DEGRADED` or `UNKNOWN` and render missing holder, trade-flow, or authority tiles as `Unavailable` / `Unverified` instead of green `SAFE`.
 
 ## How Solana is used
 
@@ -48,7 +48,8 @@ When an upstream feed is missing or times out, both the server and Android clien
 ## Security and device isolation
 
 - Each Android install registers via `POST /api/v1/device/register` and receives an HMAC-SHA256 `X-Device-Token` used to isolate watch rules, alerts, SSE streams, drills, and widget alert counts.
-- Scanning the compiled `app-debug.apk` confirms zero CoinGecko key material (`CG-`, `x-cg-pro-api-key`, `x-cg-demo-api-key`) inside the package.
+- Devices that verify wallet ownership via Ed25519 MWA challenge and hold a Seeker Genesis Token (SGT) or `$SKR` are promoted to the server's 10-second priority polling loop (standard devices poll every 30 seconds).
+- Scanning the compiled `app-debug.apk` (SHA-256 `f0198cdc7e648ce94f8cb99cd6afce27b5338f717f75dbc5478a50a075e7ce7f`) confirms zero CoinGecko key material (`CG-`, `x-cg-pro-api-key`, `x-cg-demo-api-key`) inside the package.
 - Solana dApp Store publishing metadata, 512x512 icon, and release signing instructions are ready in `android/publishing/config.yaml`.
 
 ## Repository layout
@@ -82,7 +83,7 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. By default it connects to `https://pocketguard.thecode.blog`; you can point `PocketGuardConstants.DEFAULT_BASE_URL` in `app/src/main/java/com/pocketguard_seeker/data/Models.kt` to a local proxy if needed.
+The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. By default it connects to `https://pocketguard.thecode.blog`; you can point `PocketGuardConstants.BASE_URL` in `app/src/main/java/com/pocketguard_seeker/data/Models.kt` to a local proxy if needed.
 
 ## License
 

@@ -22,8 +22,10 @@ import {
   deleteRule,
   getAlerts,
   getMonitorStats,
+  isDevicePriority,
   resetMonitorStateForTests,
   runMonitorTick,
+  setDevicePriority,
   upsertRule,
 } from '../lib/monitor.mjs';
 import { resetAuthStateForTests } from '../lib/auth.mjs';
@@ -414,6 +416,65 @@ test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on tar
 
   // Deleting non-existent mint on non-existent device returns false cleanly
   assert.equal(deleteRule('pgd_9999999999999999', KNOWN_MINTS.SKR), false);
+});
+
+test('P1-3b: Priority-only 10s tick polls verified SGT devices without polling standard 30s devices', async () => {
+  resetMonitorStateForTests();
+  const sgtDevice = 'pgd_sgt_priority_01';
+  const stdDevice = 'pgd_std_normal_02';
+  const sgtMint = makeMint('sgt-priority-mint');
+  const stdMint = makeMint('std-normal-mint');
+
+  upsertRule(sgtDevice, { tokenMint: sgtMint, symbol: 'SGTK', minLiquidityUsd: 1000, maxDrop5mPct: 10, maxWhaleSellUsd: 5000 });
+  upsertRule(stdDevice, { tokenMint: stdMint, symbol: 'STDK', minLiquidityUsd: 1000, maxDrop5mPct: 10, maxWhaleSellUsd: 5000 });
+  setDevicePriority(sgtDevice, true);
+  assert.equal(isDevicePriority(sgtDevice), true);
+  assert.equal(isDevicePriority(stdDevice), false);
+
+  const stats = getMonitorStats();
+  assert.equal(stats.priorityDevices, 1);
+  assert.equal(stats.priorityIntervalSec, 10);
+  assert.equal(stats.standardIntervalSec, 30);
+
+  const mockPools = async (mint) => ({
+    data: {
+      data: [
+        {
+          attributes: {
+            address: `pool_${mint.slice(0, 8)}`,
+            name: 'TK / USDC',
+            base_token_price_usd: '1.0',
+            quote_token_price_usd: '1.0',
+            reserve_in_usd: '250000',
+            price_change_percentage: { m5: '0', h1: '0', h24: '0' },
+          },
+          relationships: {
+            base_token: { data: { id: `solana_${mint}` } },
+            quote_token: { data: { id: `solana_${KNOWN_MINTS.USDC}` } },
+          },
+        },
+      ],
+    },
+  });
+  const mockTrades = async () => ({ data: { data: [] } });
+
+  const priorityTick = await runMonitorTick({
+    priorityOnly: true,
+    fetchPoolsFn: mockPools,
+    fetchTradesFn: mockTrades,
+    cooldownMs: 0,
+  });
+  assert.deepEqual(priorityTick.checkedMints, [sgtMint]);
+
+  const fullTick = await runMonitorTick({
+    priorityOnly: false,
+    fetchPoolsFn: mockPools,
+    fetchTradesFn: mockTrades,
+    cooldownMs: 0,
+  });
+  assert.equal(fullTick.checkedMints.length, 2);
+  assert.ok(fullTick.checkedMints.includes(sgtMint));
+  assert.ok(fullTick.checkedMints.includes(stdMint));
 });
 
 test('P1-4: Jupiter quote or /swap failure still builds sign-only Memo preview with explicit non-broadcast contract', async () => {

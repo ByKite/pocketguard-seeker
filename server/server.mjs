@@ -42,6 +42,7 @@ import {
   getAlerts,
   getMonitorStats,
   getRules,
+  setDevicePriority,
   startMonitorLoop,
   triggerTestDrill,
   upsertRule,
@@ -611,6 +612,9 @@ export function createApp() {
         profileRes.value.tier === 'SEEKER_GENESIS_PRIORITY' ||
         profileRes.value.tier === 'SKR_HOLDER_PRIORITY';
       const priorityPollingSec = ownershipVerified && qualifiesPriority ? 10 : 30;
+      if (auth.authenticated) {
+        setDevicePriority(auth.deviceId, ownershipVerified && qualifiesPriority);
+      }
       const entitlementStatus = ownershipVerified
         ? qualifiesPriority
           ? 'VERIFIED_PRIORITY'
