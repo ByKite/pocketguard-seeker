@@ -13,6 +13,7 @@ import com.pocketguard_seeker.data.ExitRequest
 import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.GuardAlert
 import com.pocketguard_seeker.data.GuardRule
+import com.pocketguard_seeker.data.OhlcvPeriod
 import com.pocketguard_seeker.data.PocketGuardApi
 import com.pocketguard_seeker.data.PocketGuardConstants
 import com.pocketguard_seeker.data.PoolItem
@@ -22,6 +23,7 @@ import com.pocketguard_seeker.service.DrainGuardService
 import com.pocketguard_seeker.service.GuardNotifications
 import com.pocketguard_seeker.ui.components.ExitSheetState
 import com.pocketguard_seeker.ui.screens.ScanUiState
+import com.pocketguard_seeker.ui.screens.TokenDetailPreview
 import com.pocketguard_seeker.ui.screens.TokenDetailUiState
 import com.pocketguard_seeker.wallet.PocketGuardWallet
 import com.pocketguard_seeker.widget.PocketGuardWidget
@@ -61,6 +63,7 @@ data class AppUiState(
     val watchlist: List<PoolItem> = emptyList(),
     val watchlistProofs: List<ApiProof> = emptyList(),
     val isLoadingWatchlist: Boolean = true,
+    val isRefreshingWatchlist: Boolean = false,
     val watchlistError: String? = null,
     val searchQuery: String = "",
     val searchResults: List<PoolItem>? = null,
@@ -91,6 +94,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+    private var ohlcvJob: Job? = null
     private var scanJob: Job? = null
     private var exitJob: Job? = null
 
@@ -236,8 +240,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshWatchlist() = viewModelScope.launch {
-        _uiState.update { it.copy(isLoadingWatchlist = true, watchlistError = null) }
+    fun refreshWatchlist(isUserPull: Boolean = false) = viewModelScope.launch {
+        _uiState.update {
+            it.copy(
+                isLoadingWatchlist = !isUserPull && it.watchlist.isEmpty(),
+                isRefreshingWatchlist = isUserPull,
+                watchlistError = null,
+            )
+        }
         runCatching { PocketGuardApi.getFeaturedWatchlist() }
             .onSuccess { resp ->
                 _uiState.update {
@@ -245,6 +255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         watchlist = resp.items,
                         watchlistProofs = resp.meta.proofs,
                         isLoadingWatchlist = false,
+                        isRefreshingWatchlist = false,
                     )
                 }
                 viewModelScope.launch { PocketGuardWidget.refreshAll(appContext) }
@@ -253,6 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isLoadingWatchlist = false,
+                        isRefreshingWatchlist = false,
                         watchlistError = "Failed to fetch live pools: ${err.message}",
                     )
                 }
@@ -407,13 +419,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
-    fun openTokenDetail(mint: String) {
+    fun openTokenDetail(mint: String, preview: TokenDetailPreview? = null) {
         val clean = Formatters.extractSolanaMint(mint) ?: mint.trim()
         detailJob?.cancel()
-        _uiState.update { it.copy(tokenDetail = TokenDetailUiState(mint = clean, isLoading = true)) }
+        ohlcvJob?.cancel()
+
+        val resolvedPreview = preview ?: run {
+            val st = _uiState.value
+            val matchedPool = (st.searchResults.orEmpty() + st.watchlist).firstOrNull { it.tokenMint == clean }
+            matchedPool?.let { p ->
+                TokenDetailPreview(
+                    symbol = p.symbol,
+                    name = p.name,
+                    priceUsd = p.priceUsd,
+                    change24hPct = p.change24hPct,
+                    liquidityUsd = p.liquidityUsd,
+                    dex = p.dex,
+                    pairLabel = p.pairLabel,
+                    imageUrl = p.imageUrl,
+                    isSeekerNative = p.isSeekerNative,
+                    poolHealthScore = p.riskScore,
+                    poolHealthGrade = p.riskGrade,
+                )
+            }
+        }
+
+        val initialPeriod = OhlcvPeriod.M5
+        _uiState.update {
+            it.copy(
+                tokenDetail = TokenDetailUiState(
+                    mint = clean,
+                    preview = resolvedPreview,
+                    isLoading = true,
+                    ohlcvPeriod = initialPeriod,
+                    isLoadingOhlcv = true,
+                )
+            )
+        }
         detailJob = viewModelScope.launch {
             val auditDeferred = async { runCatching { PocketGuardApi.getTokenAudit(clean) } }
-            val ohlcvDeferred = async { runCatching { PocketGuardApi.getTokenOhlcv(clean, 36) } }
+            val ohlcvDeferred = async {
+                runCatching {
+                    PocketGuardApi.getTokenOhlcv(
+                        mint = clean,
+                        timeframe = initialPeriod.timeframe,
+                        aggregate = initialPeriod.aggregate,
+                        limit = initialPeriod.limit,
+                    )
+                }
+            }
             val auditRes = auditDeferred.await()
             val ohlcvRes = ohlcvDeferred.await()
 
@@ -421,12 +475,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val ohlcv = ohlcvRes.getOrNull()
                 val combinedProofs = (a.meta.proofs + (ohlcv?.meta?.proofs ?: emptyList()))
                 _uiState.update {
+                    val existingPeriod = it.tokenDetail?.ohlcvPeriod ?: initialPeriod
                     it.copy(
                         tokenDetail = TokenDetailUiState(
                             mint = clean,
+                            preview = resolvedPreview,
                             isLoading = false,
                             audit = a.audit,
                             candles = ohlcv?.candles ?: emptyList(),
+                            ohlcvPeriod = existingPeriod,
+                            isLoadingOhlcv = false,
                             proofs = combinedProofs,
                         )
                     )
@@ -436,7 +494,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         tokenDetail = TokenDetailUiState(
                             mint = clean,
+                            preview = resolvedPreview,
                             isLoading = false,
+                            isLoadingOhlcv = false,
                             error = "Audit failed: ${err.message}",
                         )
                     )
@@ -445,7 +505,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectOhlcvPeriod(period: OhlcvPeriod) {
+        val current = _uiState.value.tokenDetail ?: return
+        if (current.ohlcvPeriod == period && current.candles.isNotEmpty() && !current.isLoadingOhlcv) return
+        ohlcvJob?.cancel()
+        _uiState.update { st ->
+            val det = st.tokenDetail ?: return@update st
+            st.copy(tokenDetail = det.copy(ohlcvPeriod = period, isLoadingOhlcv = true))
+        }
+        val targetMint = current.mint
+        ohlcvJob = viewModelScope.launch {
+            runCatching {
+                PocketGuardApi.getTokenOhlcv(
+                    mint = targetMint,
+                    timeframe = period.timeframe,
+                    aggregate = period.aggregate,
+                    limit = period.limit,
+                )
+            }.onSuccess { resp ->
+                _uiState.update { st ->
+                    val det = st.tokenDetail ?: return@update st
+                    if (det.mint != targetMint || det.ohlcvPeriod != period) return@update st
+                    val mergedProofs = (resp.meta.proofs + det.proofs).distinctBy { it.provider + it.endpoint }
+                    st.copy(
+                        tokenDetail = det.copy(
+                            candles = resp.candles,
+                            isLoadingOhlcv = false,
+                            proofs = mergedProofs,
+                        )
+                    )
+                }
+            }.onFailure {
+                _uiState.update { st ->
+                    val det = st.tokenDetail ?: return@update st
+                    if (det.mint != targetMint) return@update st
+                    st.copy(tokenDetail = det.copy(isLoadingOhlcv = false))
+                }
+            }
+        }
+    }
+
     fun closeTokenDetail() {
+        detailJob?.cancel()
+        ohlcvJob?.cancel()
         _uiState.update { it.copy(tokenDetail = null) }
     }
 

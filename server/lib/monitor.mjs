@@ -8,8 +8,10 @@ import {
   ATTRIBUTION,
   KNOWN_MINTS,
   analyzePoolTradesForMint,
+  fetchMultiTokensMeta,
   fetchPoolTrades,
   fetchTokenPools,
+  getCachedTokenImageUrl,
   normalizePoolRow,
   selectBestPoolForMint,
   toNum,
@@ -267,6 +269,16 @@ export async function triggerTestDrill({
     // Optional if micro-cap unroutable
   }
 
+  let imageUrl = getCachedTokenImageUrl(tokenMint);
+  if (!imageUrl) {
+    try {
+      const { metaByMint } = await fetchMultiTokensMeta([tokenMint]);
+      imageUrl = metaByMint.get(tokenMint)?.imageUrl || null;
+    } catch {
+      // Optional icon lookup
+    }
+  }
+
   const simulatedDropPct = -18.4;
   return pushAlert(id, {
     isTestDrill: true,
@@ -276,6 +288,7 @@ export async function triggerTestDrill({
     poolAddress,
     symbol,
     pairLabel,
+    imageUrl,
     title: `[TEST DRILL] ${symbol} Pool Drain Guard Triggered`,
     body: `${poolAddress ? `Pool ${shortAddress(poolAddress)} · ` : ''}Live CoinGecko depth $${Math.round(liveLiquidityUsd).toLocaleString('en-US')} · Simulated ${simulatedDropPct}% 5m drain drill. Tap Emergency Exit to sign Jupiter swap to USDC via MWA.`,
     metrics: {
@@ -449,6 +462,7 @@ export async function runMonitorTick({
           poolAddress: row.poolAddress || null,
           symbol: sym,
           pairLabel: row.pairLabel,
+          imageUrl: row.imageUrl || getCachedTokenImageUrl(mint) || null,
           title,
           body,
           metrics: {

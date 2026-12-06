@@ -1,5 +1,8 @@
 package com.pocketguard_seeker.data
 
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.abs
 
@@ -167,6 +170,17 @@ data class AuditResponse(
     val meta: ApiMeta,
 )
 
+enum class OhlcvPeriod(
+    val label: String,
+    val timeframe: String,
+    val aggregate: Int,
+    val limit: Int,
+) {
+    M5("5m", "minute", 5, 36),
+    M15("15m", "minute", 15, 36),
+    H1("1h", "hour", 1, 36),
+}
+
 data class OhlcvCandle(
     val timestamp: Long,
     val open: Double,
@@ -270,6 +284,7 @@ data class GuardAlert(
     val type: String,
     val tokenMint: String,
     val poolAddress: String? = null,
+    val imageUrl: String? = null,
     val symbol: String,
     val pairLabel: String,
     val title: String,
@@ -335,6 +350,7 @@ data class VerifiedExitReceipt(
 data class WidgetToken(
     val mint: String,
     val symbol: String,
+    val imageUrl: String? = null,
     val priceUsd: Double,
     val change24hPct: Double,
     val liquidityUsd: Double,
@@ -364,15 +380,60 @@ data class ExitRequest(
 )
 
 object Formatters {
+    private val missingSegmentRegex = Regex("/missing(?:[._/?#-]|$)")
+    private val subscriptDigits = charArrayOf('₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉')
+
+    private fun toSubscriptNumber(value: Int): String =
+        value.toString().map { ch ->
+            val idx = ch - '0'
+            if (idx in 0..9) subscriptDigits[idx] else ch
+        }.joinToString("")
+
+    fun sanitizeImageUrl(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+            return null
+        }
+        val lower = trimmed.lowercase(Locale.US)
+        if (
+            lower.contains("missing.png") ||
+            lower.contains("missing_large") ||
+            lower.contains("missing_small") ||
+            lower.contains("missing_thumb") ||
+            missingSegmentRegex.containsMatchIn(lower)
+        ) {
+            return null
+        }
+        return trimmed
+    }
+
     fun formatPrice(usd: Double): String {
-        if (usd <= 0.0) return "$0.00"
+        if (!usd.isFinite() || usd <= 0.0) return "$0.00"
         return when {
             usd >= 1000.0 -> String.format(Locale.US, "$%,.2f", usd)
             usd >= 1.0 -> String.format(Locale.US, "$%.4f", usd)
             usd >= 0.01 -> String.format(Locale.US, "$%.5f", usd)
-            usd >= 0.0001 -> String.format(Locale.US, "$%.6f", usd)
-            else -> String.format(Locale.US, "$%.8f", usd)
+            usd >= 0.001 -> String.format(Locale.US, "$%.6f", usd)
+            else -> formatSubscriptMicroPrice(usd)
         }
+    }
+
+    private fun formatSubscriptMicroPrice(usd: Double): String {
+        val rounded = BigDecimal.valueOf(usd).round(MathContext(3, RoundingMode.HALF_UP))
+        if (rounded >= BigDecimal("0.001")) {
+            return String.format(Locale.US, "$%.6f", rounded.toDouble())
+        }
+        val plain = rounded.toPlainString()
+        val frac = plain.substringAfter('.', "")
+        val firstNonZero = frac.indexOfFirst { it != '0' }
+        if (firstNonZero < 0) return "$0.00"
+        val rawSig = frac.substring(firstNonZero)
+        var sig = rawSig.take(3).padEnd(2, '0')
+        while (sig.length > 2 && sig.endsWith('0')) {
+            sig = sig.dropLast(1)
+        }
+        return "$0.0${toSubscriptNumber(firstNonZero)}$sig"
     }
 
     fun formatCompactUsd(usd: Double): String {

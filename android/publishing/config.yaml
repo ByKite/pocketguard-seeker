@@ -69,14 +69,14 @@ release:
         - Home-screen Glance widget: 4x2 Android widget showing live SKR, SOL, JUP, and BONK prices, pool liquidity depth, and active alert status.
 
         Market and pool telemetry: Data by CoinGecko API (https://www.coingecko.com/en/api).
-      new_in_version: Refined the native Compose interface and 4x2 Glance widget with a quieter dark charcoal palette, neutral healthy pool readouts so WATCH and CRITICAL alerts stand out immediately, a compact Shield layout showing five live pools above the fold, docked CoinGecko attribution and Live Proof access across all screens, flat Scan and bottom sheet layouts with full two-line receipt memos, and spring press feedback with haptics.
+      new_in_version: Added real CoinGecko and GeckoTerminal token avatars across all pool lists, audit screens, alerts, and the 4x2 Glance widget via Coil 3 disk caching and local widget bitmaps. Reclaimed Shield screen vertical space with an on-demand search bar and unified Drain Guard control strip, added subscript-zero formatting for sub-$0.001 token prices, upgraded the OHLCV chart with 5m/15m/1h switching and interactive crosshair inspection, unified Pool Health and 4-Point Audit labels, added relative liquidity floor presets (-15% / -30% / -50%), and tightened Alerts filtering and Scan layouts.
       saga_features: Token-2022 Seeker Genesis Token (SGT) verification with MWA Ed25519 ownership proof, pinned $SKR pool monitor, and MWA hardware-backed emergency swap signing.
   android_details:
     locales:
       - en-US
     min_sdk: 26
-    version_code: 3
-    version: 1.2.0
+    version_code: 4
+    version: 1.3.0
     cert_fingerprint: "" # Populated from release keystore SHA-256
 
 solana_mobile_dapp_publisher_portal:
@@ -84,6 +84,6 @@ solana_mobile_dapp_publisher_portal:
   testing_instructions: |
     1. Install PocketGuard alongside any MWA-compatible wallet (or Solana Mobile Fake Wallet on an emulator) and allow notifications.
     2. Tap "Connect MWA" in the top bar, then tap the connected wallet badge and run "Verify Ownership via MWA" to sign the Ed25519 ownership challenge and check SGT / $SKR priority polling status.
-    3. Tap "Run Drill" in the Lock-Screen Drain Drill row for an instant live-quoted TEST DRILL notification, or tap "Set Guard" on the Seeker ($SKR) card and set the liquidity floor above the current depth to verify a real non-drill threshold alert arriving over SSE.
+    3. Tap "Drain Drill" in the Drain Guard strip for an instant live-quoted TEST DRILL notification, or tap "Set Guard" on the Seeker ($SKR) card to test one-tap relative floor presets (-15% / -30% / -50%) or set a floor above live depth for a real SSE breach alert.
     4. Tap "Emergency Exit to USDC" from the notification or Alerts tab. On funded wallets with a live Jupiter route you can broadcast via Sign & Send Swap; on 0-balance test wallets Safe Sign Mode signs the unsigned transaction via MWA without broadcasting and shows a Verified MWA Exit Receipt.
-    5. Open the Scan tab to test QR, paste, or Share Sheet audits, and pin the 4x2 PocketGuard Shield widget to the Android home screen.
+    5. Open any token to inspect the 5m / 15m / 1h OHLCV chart with tap or drag crosshair readout, test Scan tab QR / clipboard / Share Sheet audits, and pin the 4x2 PocketGuard Shield widget to the Android home screen.

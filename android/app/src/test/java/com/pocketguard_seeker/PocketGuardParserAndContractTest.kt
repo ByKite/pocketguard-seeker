@@ -283,4 +283,67 @@ class PocketGuardParserAndContractTest {
         assertEquals("chl_0123456789abcdef", ch.challengeId)
         assertTrue(ch.message.contains("Nonce: xyz"))
     }
+
+    @Test
+    fun parsesAndSanitizesImageUrlsAcrossPoolWidgetAndAlertPayloads() {
+        val poolValid = PocketGuardJsonParser.parsePoolItem(
+            JSONObject("""
+                {
+                  "poolAddress": "Pool1",
+                  "tokenMint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                  "symbol": "SKR",
+                  "imageUrl": "https://coin-images.coingecko.com/coins/images/999/large/skr.png",
+                  "priceUsd": 0.0078
+                }
+            """.trimIndent())
+        )
+        assertEquals("https://coin-images.coingecko.com/coins/images/999/large/skr.png", poolValid.imageUrl)
+
+        val poolMissing = PocketGuardJsonParser.parsePoolItem(
+            JSONObject("""
+                {
+                  "poolAddress": "Pool2",
+                  "tokenMint": "Mint2",
+                  "symbol": "LONGTAIL",
+                  "imageUrl": "https://assets.coingecko.com/coins/images/missing.png"
+                }
+            """.trimIndent())
+        )
+        assertNull(poolMissing.imageUrl)
+
+        val widget = PocketGuardJsonParser.parseWidgetSummary(
+            JSONObject("""
+                {
+                  "shieldStatus": "SAFE",
+                  "tokens": [
+                    {
+                      "mint": "So11111111111111111111111111111111111111112",
+                      "symbol": "SOL",
+                      "imageUrl": "https://coin-images.coingecko.com/coins/images/4128/large/solana.png",
+                      "priceUsd": 140.5
+                    },
+                    {
+                      "mint": "MissingMint",
+                      "symbol": "MISS",
+                      "imageUrl": "https://assets.coingecko.com/coins/images/missing_large.png"
+                    }
+                  ]
+                }
+            """.trimIndent())
+        )
+        assertEquals("https://coin-images.coingecko.com/coins/images/4128/large/solana.png", widget.tokens[0].imageUrl)
+        assertNull(widget.tokens[1].imageUrl)
+
+        val alert = PocketGuardJsonParser.parseAlert(
+            JSONObject("""
+                {
+                  "alertId": "alrt_img_01",
+                  "symbol": "SKR",
+                  "imageUrl": "https://coin-images.coingecko.com/coins/images/999/large/skr.png",
+                  "metrics": {}
+                }
+            """.trimIndent())
+        )
+        assertEquals("https://coin-images.coingecko.com/coins/images/999/large/skr.png", alert.imageUrl)
+    }
 }

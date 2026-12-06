@@ -68,6 +68,7 @@ class DeviceIdStore(context: Context) {
                     put("type", a.type)
                     put("tokenMint", a.tokenMint)
                     if (!a.poolAddress.isNullOrBlank()) put("poolAddress", a.poolAddress)
+                    if (!a.imageUrl.isNullOrBlank()) put("imageUrl", a.imageUrl)
                     put("symbol", a.symbol)
                     put("pairLabel", a.pairLabel)
                     put("title", a.title)

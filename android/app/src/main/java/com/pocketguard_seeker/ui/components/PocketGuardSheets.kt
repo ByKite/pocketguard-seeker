@@ -1,9 +1,5 @@
 package com.pocketguard_seeker.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -51,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,14 +65,10 @@ import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.TabularNumberStyle
 import com.pocketguard_seeker.wallet.SolanaTxUtils
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private val SheetCornerShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-
-private fun copyToClipboard(context: Context, label: String, value: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText(label, value))
-    Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -208,7 +198,7 @@ fun WalletProfileSheet(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val pubkeyCopy = rememberCopyFeedback(walletAddress)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -250,8 +240,14 @@ fun WalletProfileSheet(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(PgColors.SurfaceSubtle)
-                    .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
-                    .pgClickable(targetScale = 0.99f) { copyToClipboard(context, "Wallet address", walletAddress) }
+                    .border(
+                        1.dp,
+                        if (pubkeyCopy.copied) PgColors.SeekerMint.copy(alpha = 0.45f) else PgColors.Border,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .pgClickable(targetScale = 0.99f, haptic = false) {
+                        pubkeyCopy.copy("Wallet address", walletAddress)
+                    }
                     .padding(horizontal = 13.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -267,7 +263,7 @@ fun WalletProfileSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(15.dp))
+                CopyFeedbackBadge(copied = pubkeyCopy.copied)
             }
 
             // SGT & MWA Ownership Verification Block (neutral hairline border)
@@ -500,6 +496,61 @@ fun ThresholdConfigSheet(
                 colors = fieldColors,
             )
 
+            // 1-Tap Relative Liquidity Floor Presets (-15% / -30% / -50% of live pool depth)
+            if (currentLiquidityUsd > 0.0) {
+                val parsedFloor = minLiqText.toDoubleOrNull()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("-15%", 0.85, "Tight"),
+                        Triple("-30%", 0.70, "Balanced"),
+                        Triple("-50%", 0.50, "Wide"),
+                    ).forEach { (pctLabel, factor, modeLabel) ->
+                        val presetUsd = (currentLiquidityUsd * factor).coerceAtLeast(1_000.0).roundToLong()
+                        val selected = parsedFloor != null && abs(parsedFloor - presetUsd.toDouble()) <= maxOf(50.0, presetUsd * 0.01)
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .pgClickable(targetScale = 0.96f) {
+                                    minLiqText = presetUsd.toString()
+                                },
+                            color = if (selected) PgColors.SurfaceElevated else PgColors.SurfaceSubtle,
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, if (selected) PgColors.BorderStrong else PgColors.Border),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = "$pctLabel · $modeLabel",
+                                    style = MonoCodeStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = Formatters.formatCompactUsd(presetUsd.toDouble()),
+                                    style = TabularNumberStyle.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) PgColors.SeekerMintText else PgColors.TextMuted,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -604,7 +655,7 @@ fun EmergencyExitSheet(
     onOpenProofs: (List<ApiProof>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val sigCopy = rememberCopyFeedback(state.receipt?.signatureBase58)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -735,8 +786,8 @@ fun EmergencyExitSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pgClickable(targetScale = 0.99f) {
-                                copyToClipboard(context, "MWA Signature", receipt.signatureBase58)
+                            .pgClickable(targetScale = 0.99f, haptic = false) {
+                                sigCopy.copy("MWA Signature", receipt.signatureBase58)
                             }
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -747,7 +798,7 @@ fun EmergencyExitSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("Tx Signature (Base58)", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(14.dp))
+                            CopyFeedbackBadge(copied = sigCopy.copied)
                         }
                         Text(
                             text = receipt.signatureBase58,

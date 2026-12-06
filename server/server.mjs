@@ -13,8 +13,12 @@ import {
   ATTRIBUTION,
   ATTRIBUTION_URL,
   KNOWN_MINTS,
+  backfillPoolRowsTokenMeta,
   computeTokenRiskAudit,
+  extractIncludedTokenMap,
+  extractMintFromRelId,
   fetchFeaturedWatchlist,
+  fetchMultiTokensMeta,
   fetchPoolOhlcv,
   fetchPoolTrades,
   fetchTokenInfo,
@@ -235,7 +239,7 @@ export function createApp() {
     return c.json({
       ok: true,
       service: 'pocketguard-seeker-server',
-      version: '1.2.0',
+      version: '1.3.0',
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       coingecko: getCoinGeckoStats(),
       monitor: getMonitorStats(),
@@ -259,7 +263,7 @@ export function createApp() {
       openapi: '3.1.0',
       info: {
         title: 'PocketGuard Seeker Proxy API',
-        version: '1.2.0',
+        version: '1.3.0',
         description:
           'Server-side CoinGecko Analyst Pro proxy, Solana on-chain authority & SGT/SKR verifier, authenticated guard monitor, and Jupiter emergency-exit transaction builder for the PocketGuard Seeker Android app.',
       },
@@ -359,16 +363,26 @@ export function createApp() {
     }
     try {
       const { data, proof } = await searchSolanaPools(q);
+      const proofs = [proof];
+      const includedMap = extractIncludedTokenMap(data);
       const queryIsMint = isValidSolanaAddress(q);
       const seen = new Set();
       const items = [];
       for (const pool of data?.data || []) {
-        const row = normalizePoolRow(pool, queryIsMint ? { mint: q } : {});
+        const baseMint = extractMintFromRelId(pool?.relationships?.base_token?.data?.id);
+        const targetMint = queryIsMint ? q : baseMint;
+        const tokenMeta = includedMap.get(targetMint);
+        const row = normalizePoolRow(pool, {
+          ...(queryIsMint ? { mint: q } : {}),
+          tokenName: tokenMeta?.name || undefined,
+          imageUrl: tokenMeta?.imageUrl || null,
+        });
         if (!row.tokenMint || seen.has(row.tokenMint)) continue;
         seen.add(row.tokenMint);
         items.push(row);
         if (items.length >= 12) break;
       }
+      await backfillPoolRowsTokenMeta(items, { proofs });
       return c.json({
         query: q,
         items,
@@ -376,7 +390,7 @@ export function createApp() {
           count: items.length,
           attribution: ATTRIBUTION,
           attributionUrl: ATTRIBUTION_URL,
-          proofs: [proof],
+          proofs,
         },
       });
     } catch (err) {
@@ -513,8 +527,9 @@ export function createApp() {
 
     const proofs = [];
     const missingMints = [];
-    const settled = await Promise.allSettled(
-      requested.map(async (mint) => {
+    const [multiMetaRes, ...settled] = await Promise.allSettled([
+      fetchMultiTokensMeta(requested),
+      ...requested.map(async (mint) => {
         const poolsRes = await fetchTokenPools(mint);
         proofs.push(poolsRes.proof);
         const topPool = selectBestPoolForMint(poolsRes.data, mint);
@@ -533,6 +548,8 @@ export function createApp() {
                   : mint === KNOWN_MINTS.BONK
                     ? 'BONK'
                     : row.symbol,
+          name: row.name,
+          imageUrl: row.imageUrl,
           priceUsd: row.priceUsd,
           change24hPct: row.change24hPct,
           liquidityUsd: row.liquidityUsd,
@@ -542,13 +559,24 @@ export function createApp() {
           isSeekerNative: mint === KNOWN_MINTS.SKR,
         };
       }),
-    );
+    ]);
+
+    const multiMetaMap =
+      multiMetaRes.status === 'fulfilled' ? multiMetaRes.value.metaByMint : new Map();
+    if (multiMetaRes.status === 'fulfilled') {
+      proofs.push(...multiMetaRes.value.proofs);
+    }
 
     const tokens = [];
     for (let i = 0; i < settled.length; i += 1) {
       const r = settled[i];
       if (r.status === 'fulfilled' && r.value) {
-        tokens.push(r.value);
+        const meta = multiMetaMap.get(r.value.mint);
+        tokens.push({
+          ...r.value,
+          name: meta?.name || r.value.name,
+          imageUrl: meta?.imageUrl || r.value.imageUrl || null,
+        });
       } else {
         missingMints.push(requested[i]);
       }

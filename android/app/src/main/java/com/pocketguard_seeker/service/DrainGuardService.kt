@@ -153,7 +153,8 @@ class DrainGuardService : Service() {
             val intent = Intent(context, DrainGuardService::class.java).apply {
                 action = ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent) != null
+            ContextCompat.startForegroundService(context, intent)
+            true
         }.getOrDefault(false)
 
         fun stop(context: Context) {

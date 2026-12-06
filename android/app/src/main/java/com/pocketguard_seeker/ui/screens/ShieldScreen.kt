@@ -3,6 +3,12 @@ package com.pocketguard_seeker.ui.screens
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,11 +32,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -61,10 +70,12 @@ import com.pocketguard_seeker.data.GuardRule
 import com.pocketguard_seeker.data.PoolItem
 import com.pocketguard_seeker.data.SeekerProfile
 import com.pocketguard_seeker.data.StreamState
+import com.pocketguard_seeker.ui.components.PgEaseOut
 import com.pocketguard_seeker.ui.components.PgOutlineButton
 import com.pocketguard_seeker.ui.components.PgSolidButton
 import com.pocketguard_seeker.ui.components.PinnedAttributionFooter
 import com.pocketguard_seeker.ui.components.PoolDepthBadge
+import com.pocketguard_seeker.ui.components.ShieldPoolSkeletonList
 import com.pocketguard_seeker.ui.components.StatusTag
 import com.pocketguard_seeker.ui.components.TokenAvatar
 import com.pocketguard_seeker.ui.components.pgAnimateContentSize
@@ -81,6 +92,7 @@ private enum class PoolFilter(val label: String) {
     GUARDED("Guarded"),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShieldScreen(
     walletAddress: String?,
@@ -93,6 +105,7 @@ fun ShieldScreen(
     searchResults: List<PoolItem>?,
     isSearching: Boolean,
     isLoadingWatchlist: Boolean,
+    isRefreshingWatchlist: Boolean,
     watchlistError: String?,
     rules: List<GuardRule>,
     proofs: List<ApiProof>,
@@ -110,7 +123,9 @@ fun ShieldScreen(
     onOpenProofs: (List<ApiProof>) -> Unit,
 ) {
     var filter by remember { mutableStateOf(PoolFilter.ALL) }
+    var searchExpanded by remember { mutableStateOf(false) }
     var isSearchFocused by remember { mutableStateOf(false) }
+    val showSearchBar = searchExpanded || searchQuery.isNotBlank()
     val context = LocalContext.current
     val ruleByMint = remember(rules) { rules.associateBy { it.tokenMint } }
     val skrPool = remember(watchlist) { watchlist.firstOrNull { it.isSeekerNative } }
@@ -134,420 +149,447 @@ fun ShieldScreen(
             .fillMaxSize()
             .background(PgColors.BgCanvas),
     ) {
-    LazyColumn(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // 1. Quiet Top Bar: Brand + Neutral MWA Wallet Capsule
-        item(key = "top_bar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        PullToRefreshBox(
+            isRefreshing = isRefreshingWatchlist,
+            onRefresh = onRefreshWatchlist,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(PgColors.SurfaceElevated)
-                            .border(1.dp, PgColors.Border, RoundedCornerShape(7.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Shield,
-                            contentDescription = null,
-                            tint = PgColors.TextPrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                    Text(
-                        text = "PocketGuard",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = PgColors.TextPrimary,
-                    )
-                }
-
-                WalletCapsule(
-                    walletAddress = walletAddress,
-                    profile = seekerProfile,
-                    isBusy = isWalletBusy,
-                    onConnect = onConnectWallet,
-                    onOpenProfile = onOpenWalletProfile,
-                )
-            }
-        }
-
-        // 2. Single-Line Minimal Background Drain Guard Status Strip (no outer card box)
-        item(key = "guard_strip") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val dotColor = when {
-                            !isServiceRunning -> PgColors.TextMuted
-                            streamState == StreamState.LIVE_SSE -> PgColors.SeekerMint
-                            else -> PgColors.WatchAmber
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
-                        )
-                        Text(
-                            text = "Drain Guard",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = PgColors.TextPrimary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = if (isServiceRunning) {
-                                val mode = if (streamState == StreamState.LIVE_SSE) "Live SSE" else streamState.label
-                                "· $mode · ${rules.size} armed"
-                            } else {
-                                "· Paused"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Switch(
-                        checked = isServiceRunning,
-                        onCheckedChange = onToggleGuardService,
-                        modifier = Modifier.scale(0.82f),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = PgColors.BgCanvas,
-                            checkedTrackColor = PgColors.SeekerMint,
-                            uncheckedThumbColor = PgColors.TextSecondary,
-                            uncheckedTrackColor = PgColors.SurfaceElevated,
-                            uncheckedBorderColor = PgColors.Border,
-                        ),
-                    )
-                }
-                HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
-            }
-        }
-
-        // 3. Focal Hero Card: Seeker ($SKR) Native Pool
-        if (skrPool != null) {
-            item(key = "skr_card") {
-                SeekerNativeShieldCard(
-                    pool = skrPool,
-                    rule = ruleByMint[skrPool.tokenMint],
-                    onInspect = { onSelectPool(skrPool) },
-                    onConfigureRule = { onConfigureRule(skrPool) },
-                    onQuickExit = { onOpenExitForPool(skrPool) },
-                )
-            }
-        }
-
-        // 4. Compact Emergency Drill Bar (3-second discoverable, single high-contrast CTA on screen)
-        item(key = "drill_bar") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pgAnimateContentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PgColors.Surface)
-                    .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Lock-Screen Drain Drill",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = PgColors.TextPrimary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "Live-quoted alert + MWA USDC exit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    PgSolidButton(
-                        onClick = onRunDrainDrill,
-                        enabled = !isRunningDrill,
-                        containerColor = PgColors.CriticalRed,
-                        contentColor = PgColors.TextPrimary,
-                        modifier = Modifier.height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    ) {
-                        if (isRunningDrill) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                color = PgColors.TextPrimary,
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Running…", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Run Drill", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-
-                if (!drillBanner.isNullOrBlank()) {
-                    Text(
-                        text = drillBanner,
-                        style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.SeekerMintText),
-                    )
-                }
-            }
-        }
-
-        // 5. Compact Search + Filter Bar (brings pool watchlist prominently above the fold)
-        item(key = "search_filter") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PgColors.Surface)
-                        .border(
-                            1.dp,
-                            if (isSearchFocused) PgColors.BorderStrong else PgColors.Border,
-                            RoundedCornerShape(10.dp),
-                        )
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = PgColors.TextMuted,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search Solana token or mint…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PgColors.TextMuted,
-                                maxLines = 1,
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = PgColors.TextPrimary),
-                            cursorBrush = SolidColor(PgColors.TextPrimary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isSearchFocused = it.isFocused },
-                        )
-                    }
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.size(34.dp),
+                // 1. Quiet Top Bar + On-Demand Search Bar (zero permanent height cost above the fold)
+                item(key = "top_bar") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onRefreshWatchlist,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PoolFilter.entries.forEach { tab ->
-                            val selected = filter == tab
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .pgClickable(targetScale = 0.96f) { filter = tab },
-                                color = if (selected) PgColors.SurfaceElevated else PgColors.BgCanvas,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) PgColors.BorderStrong else PgColors.Border,
-                                ),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(PgColors.SurfaceElevated)
+                                        .border(1.dp, PgColors.Border, RoundedCornerShape(7.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Shield,
+                                        contentDescription = null,
+                                        tint = PgColors.TextPrimary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
                                 Text(
-                                    text = if (tab == PoolFilter.GUARDED) "${tab.label} (${rules.size})" else tab.label,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    text = "PocketGuard",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     ),
+                                    color = PgColors.TextPrimary,
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .pgClickable(targetScale = 0.94f) {
+                                            if (showSearchBar) {
+                                                searchExpanded = false
+                                                if (searchQuery.isNotBlank()) onSearchQueryChange("")
+                                            } else {
+                                                searchExpanded = true
+                                            }
+                                        },
+                                    color = if (showSearchBar) PgColors.SurfaceElevated else PgColors.Surface,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (showSearchBar) PgColors.BorderStrong else PgColors.Border,
+                                    ),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (showSearchBar) Icons.Outlined.Close else Icons.Outlined.Search,
+                                            contentDescription = if (showSearchBar) "Close search" else "Search pools",
+                                            tint = if (showSearchBar) PgColors.TextPrimary else PgColors.TextSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+
+                                WalletCapsule(
+                                    walletAddress = walletAddress,
+                                    profile = seekerProfile,
+                                    isBusy = isWalletBusy,
+                                    onConnect = onConnectWallet,
+                                    onOpenProfile = onOpenWalletProfile,
                                 )
                             }
                         }
-                    }
-                    Text(
-                        text = "${filteredPools.size} pools",
-                        style = TabularNumberStyle.copy(fontSize = 11.sp, color = PgColors.TextMuted),
-                    )
-                }
-            }
-        }
 
-        // 6. Live Pool Watchlist
-        if ((isLoadingWatchlist && watchlist.isEmpty()) || isSearching) {
-            item(key = "loading") {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PgColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                }
-            }
-        } else if (!watchlistError.isNullOrBlank() && watchlist.isEmpty()) {
-            item(key = "error") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PgColors.Surface)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(watchlistError, style = MaterialTheme.typography.bodySmall, color = PgColors.CriticalRed)
-                    PgOutlineButton(onClick = onRefreshWatchlist, modifier = Modifier.height(36.dp)) {
-                        Text("Retry Live Feed", fontSize = 12.sp)
+                        AnimatedVisibility(
+                            visible = showSearchBar,
+                            enter = fadeIn(tween(170, easing = PgEaseOut)) + expandVertically(tween(180, easing = PgEaseOut)),
+                            exit = fadeOut(tween(140, easing = PgEaseOut)) + shrinkVertically(tween(160, easing = PgEaseOut)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(PgColors.Surface)
+                                    .border(
+                                        1.dp,
+                                        if (isSearchFocused) PgColors.BorderStrong else PgColors.Border,
+                                        RoundedCornerShape(9.dp),
+                                    )
+                                    .padding(start = 11.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = PgColors.TextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search Solana token or mint…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = PgColors.TextMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = PgColors.TextPrimary),
+                                    cursorBrush = SolidColor(PgColors.TextPrimary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { isSearchFocused = it.isFocused },
+                                )
+                            }
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "Clear",
+                                        tint = PgColors.TextSecondary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        } else if (filteredPools.isEmpty()) {
-            item(key = "empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PgColors.Surface)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (filter == PoolFilter.GUARDED) {
-                            "No guard rules armed. Tap any token or \$SKR to set a liquidity floor."
-                        } else {
-                            "No matching Solana pools found."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PgColors.TextSecondary,
-                    )
                 }
-            }
-        } else {
-            item(key = "pool_list") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pgAnimateContentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PgColors.Surface)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
-                ) {
-                    filteredPools.forEachIndexed { idx, pool ->
-                        PoolRow(
-                            pool = pool,
-                            hasRule = ruleByMint.containsKey(pool.tokenMint),
-                            onClick = { onSelectPool(pool) },
-                        )
-                        if (idx < filteredPools.lastIndex) {
+
+                // 3. Unified Protection Control Strip: Drain Guard Live Status + Switch + 1-Tap Drain Drill
+                item(key = "protection_strip") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pgAnimateContentSize()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(PgColors.Surface)
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(11.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                val dotColor = when {
+                                    !isServiceRunning -> PgColors.TextMuted
+                                    streamState == StreamState.LIVE_SSE -> PgColors.SeekerMint
+                                    else -> PgColors.WatchAmber
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Drain Guard",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = PgColors.TextPrimary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = if (isServiceRunning) {
+                                            val mode = if (streamState == StreamState.LIVE_SSE) "Live SSE" else streamState.label
+                                            "$mode · ${rules.size} armed"
+                                        } else {
+                                            "Paused · Tap switch to arm"
+                                        },
+                                        style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Switch(
+                                    checked = isServiceRunning,
+                                    onCheckedChange = onToggleGuardService,
+                                    modifier = Modifier.scale(0.76f),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = PgColors.BgCanvas,
+                                        checkedTrackColor = PgColors.SeekerMint,
+                                        uncheckedThumbColor = PgColors.TextSecondary,
+                                        uncheckedTrackColor = PgColors.SurfaceElevated,
+                                        uncheckedBorderColor = PgColors.Border,
+                                    ),
+                                )
+
+                                PgSolidButton(
+                                    onClick = onRunDrainDrill,
+                                    enabled = !isRunningDrill,
+                                    containerColor = PgColors.CriticalRed,
+                                    contentColor = PgColors.TextPrimary,
+                                    modifier = Modifier.height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                ) {
+                                    if (isRunningDrill) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            color = PgColors.TextPrimary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text("Drilling…", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    } else {
+                                        Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Drain Drill", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!drillBanner.isNullOrBlank()) {
                             HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+                            Text(
+                                text = drillBanner,
+                                style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.SeekerMintText),
+                            )
+                        }
+                    }
+                }
+
+                // 4. Focal Asset Terminal Hero Card: Seeker ($SKR)
+                if (skrPool != null) {
+                    item(key = "skr_card") {
+                        SeekerNativeShieldCard(
+                            pool = skrPool,
+                            rule = ruleByMint[skrPool.tokenMint],
+                            onInspect = { onSelectPool(skrPool) },
+                            onConfigureRule = { onConfigureRule(skrPool) },
+                            onQuickExit = { onOpenExitForPool(skrPool) },
+                        )
+                    }
+                }
+
+                // 5. Filter Capsules + Explicit "Pool Health" Column Context
+                item(key = "filter_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PoolFilter.entries.forEach { tab ->
+                                val selected = filter == tab
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .pgClickable(targetScale = 0.96f) { filter = tab },
+                                    color = if (selected) PgColors.SurfaceElevated else PgColors.BgCanvas,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) PgColors.BorderStrong else PgColors.Border,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = if (tab == PoolFilter.GUARDED) "${tab.label} (${rules.size})" else tab.label,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Pool Health · ${filteredPools.size}",
+                            style = TabularNumberStyle.copy(fontSize = 10.5.sp, color = PgColors.TextMuted),
+                        )
+                    }
+                }
+
+                // 6. Live Pool Watchlist (with structured shimmer skeletons)
+                if ((isLoadingWatchlist && watchlist.isEmpty()) || isSearching) {
+                    item(key = "loading_skeleton") {
+                        ShieldPoolSkeletonList(count = 6)
+                    }
+                } else if (!watchlistError.isNullOrBlank() && watchlist.isEmpty()) {
+                    item(key = "error") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PgColors.Surface)
+                                .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(watchlistError, style = MaterialTheme.typography.bodySmall, color = PgColors.CriticalRed)
+                            PgOutlineButton(onClick = onRefreshWatchlist, modifier = Modifier.height(36.dp)) {
+                                Text("Retry Live Feed", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                } else if (filteredPools.isEmpty()) {
+                    item(key = "empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PgColors.Surface)
+                                .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (filter == PoolFilter.GUARDED) {
+                                    "No guard rules armed. Tap any token or \$SKR to set a liquidity floor."
+                                } else {
+                                    "No matching Solana pools found."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgColors.TextSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    item(key = "pool_list") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pgAnimateContentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PgColors.Surface)
+                                .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
+                        ) {
+                            filteredPools.forEachIndexed { idx, pool ->
+                                PoolRow(
+                                    pool = pool,
+                                    hasRule = ruleByMint.containsKey(pool.tokenMint),
+                                    onClick = { onSelectPool(pool) },
+                                )
+                                if (idx < filteredPools.lastIndex) {
+                                    HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 7. Compact Home-Screen Widget Pin Row
+                item(key = "pin_widget") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PgColors.Surface)
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "4×2 Home-Screen Widget",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                color = PgColors.TextPrimary,
+                            )
+                            Text(
+                                "SKR, SOL, JUP, and BONK pool depth on desktop.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgColors.TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        PgOutlineButton(
+                            onClick = {
+                                val mgr = AppWidgetManager.getInstance(context)
+                                val provider = ComponentName(context, PocketGuardWidgetReceiver::class.java)
+                                if (mgr.isRequestPinAppWidgetSupported) {
+                                    mgr.requestPinAppWidget(provider, null, null)
+                                } else {
+                                    Toast.makeText(context, "Add PocketGuard Shield from launcher Widgets", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        ) {
+                            Text("Pin Widget", style = MaterialTheme.typography.labelMedium.copy(color = PgColors.TextPrimary))
                         }
                     }
                 }
             }
         }
 
-        // 7. Compact Home-Screen Widget Pin Row
-        item(key = "pin_widget") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PgColors.Surface)
-                    .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "4×2 Home-Screen Widget",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                        color = PgColors.TextPrimary,
-                    )
-                    Text(
-                        "SKR, SOL, JUP, and BONK pool depth on desktop.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PgColors.TextSecondary,
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                PgOutlineButton(
-                    onClick = {
-                        val mgr = AppWidgetManager.getInstance(context)
-                        val provider = ComponentName(context, PocketGuardWidgetReceiver::class.java)
-                        if (mgr.isRequestPinAppWidgetSupported) {
-                            mgr.requestPinAppWidget(provider, null, null)
-                        } else {
-                            Toast.makeText(context, "Add PocketGuard Shield from launcher Widgets", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.height(34.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                ) {
-                    Text("Pin Widget", style = MaterialTheme.typography.labelMedium.copy(color = PgColors.TextPrimary))
-                }
-            }
-        }
-    }
-    PinnedAttributionFooter(
-        proofCount = proofs.size,
-        onOpenProofs = { onOpenProofs(proofs) },
-    )
+        PinnedAttributionFooter(
+            proofCount = proofs.size,
+            onOpenProofs = { onOpenProofs(proofs) },
+        )
     }
 }
 
@@ -611,7 +653,7 @@ private fun WalletCapsule(
             border = BorderStroke(1.dp, PgColors.Border),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
@@ -648,135 +690,213 @@ private fun SeekerNativeShieldCard(
     onConfigureRule: () -> Unit,
     onQuickExit: () -> Unit,
 ) {
-    Column(
+    val cardShape = RoundedCornerShape(13.dp)
+    val isUp = pool.change24hPct >= 0.0
+    val deltaColor = if (isUp) PgColors.SafeGreen else PgColors.CriticalRed
+    val deltaBg = if (isUp) PgColors.SafeBg else PgColors.CriticalBg
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .pgAnimateContentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(PgColors.Surface)
-            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
-            .pgClickable(targetScale = 0.988f, onClick = onInspect)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .clip(cardShape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF151921), PgColors.Surface),
+                ),
+            )
+            .border(1.dp, PgColors.Border, cardShape)
+            .pgClickable(targetScale = 0.988f, onClick = onInspect),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        // Subtle 1dp top specular highlight rim (Phantom / Linear asset card finish)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF3E4859),
+                            PgColors.SeekerMint.copy(alpha = 0.45f),
+                            Color(0xFF3E4859),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+                .align(Alignment.TopCenter),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Identity + Pool Health
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TokenAvatar(symbol = pool.symbol, imageUrl = pool.imageUrl, isSeekerNative = true, size = 36.dp)
-                Column {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TokenAvatar(
+                        symbol = pool.symbol,
+                        imageUrl = pool.imageUrl,
+                        mint = pool.tokenMint,
+                        isSeekerNative = true,
+                        size = 38.dp,
+                    )
+                    Column {
+                        Text(
+                            text = "Seeker (\$SKR)",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = PgColors.TextPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${pool.pairLabel} · ${Formatters.formatDexName(pool.dex)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PgColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade, prefix = "Pool ")
+            }
+
+            // Hero Tabular Price + Inline 24h Delta Micro-Capsule
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = "Seeker (\$SKR)",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = PgColors.TextPrimary,
+                        text = Formatters.formatPrice(pool.priceUsd),
+                        style = TabularNumberStyle.copy(
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp,
+                            color = PgColors.TextPrimary,
+                        ),
                         maxLines = 1,
                     )
+                    Surface(
+                        color = deltaBg,
+                        shape = RoundedCornerShape(5.dp),
+                    ) {
+                        Text(
+                            text = Formatters.formatPct(pool.change24hPct),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = TabularNumberStyle.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = deltaColor,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                if (rule != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(PgColors.SeekerMint),
+                        )
+                        Text(
+                            text = "Floor ${Formatters.formatCompactUsd(rule.minLiquidityUsd)}",
+                            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.SeekerMintText),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Compact Liquidity & Volume Slot
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PgColors.SurfaceSubtle)
+                    .border(1.dp, PgColors.Divider, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HeroStatSlot(label = "Pool depth", value = Formatters.formatCompactUsd(pool.liquidityUsd))
+                HeroStatSlot(label = "24h vol", value = Formatters.formatCompactUsd(pool.volume24hUsd))
+                HeroStatSlot(label = "Pool age", value = Formatters.formatPoolAge(pool.poolAgeHours))
+            }
+
+            // Streamlined Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PgOutlineButton(
+                    onClick = onConfigureRule,
+                    modifier = Modifier.weight(1f).height(35.dp),
+                    borderColor = if (rule != null) PgColors.BorderStrong else PgColors.Border,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) {
+                    Icon(Icons.Outlined.Tune, contentDescription = null, tint = PgColors.TextSecondary, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Seeker Native · ${pool.pairLabel} · ${Formatters.formatDexName(pool.dex)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PgColors.TextSecondary,
+                        text = if (rule != null) "Edit Guard" else "Set Guard",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                PgOutlineButton(
+                    onClick = onQuickExit,
+                    modifier = Modifier.weight(1f).height(35.dp),
+                    borderColor = PgColors.Border,
+                    containerColor = PgColors.BgCanvas,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        text = "Exit to USDC",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
+                        maxLines = 1,
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade)
         }
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column {
-                Text("Price", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = Formatters.formatPrice(pool.priceUsd),
-                    style = TabularNumberStyle.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary),
-                )
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Pool depth", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = Formatters.formatCompactUsd(pool.liquidityUsd),
-                    style = TabularNumberStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("24h", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = Formatters.formatPct(pool.change24hPct),
-                    style = TabularNumberStyle.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (pool.change24hPct >= 0) PgColors.SafeGreen else PgColors.CriticalRed,
-                    ),
-                )
-            }
-        }
-
-        if (rule != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(PgColors.SeekerMint),
-                )
-                Text(
-                    text = "Guard armed · Floor ${Formatters.formatCompactUsd(rule.minLiquidityUsd)}",
-                    style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextSecondary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PgOutlineButton(
-                onClick = onConfigureRule,
-                modifier = Modifier.weight(1f).height(36.dp),
-                borderColor = if (rule != null) PgColors.BorderStrong else PgColors.Border,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Icon(Icons.Outlined.Tune, contentDescription = null, tint = PgColors.TextSecondary, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (rule != null) "Edit Guard" else "Set Guard",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
-                    maxLines = 1,
-                )
-            }
-            PgOutlineButton(
-                onClick = onQuickExit,
-                modifier = Modifier.weight(1f).height(36.dp),
-                borderColor = PgColors.Border,
-                containerColor = PgColors.BgCanvas,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = "Exit to USDC",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
-                    maxLines = 1,
-                )
-            }
-        }
+@Composable
+private fun HeroStatSlot(label: String, value: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = TabularNumberStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+            maxLines = 1,
+        )
     }
 }
 
@@ -790,7 +910,7 @@ private fun PoolRow(
         modifier = Modifier
             .fillMaxWidth()
             .pgClickable(targetScale = 0.99f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -802,8 +922,9 @@ private fun PoolRow(
             TokenAvatar(
                 symbol = pool.symbol,
                 imageUrl = pool.imageUrl,
+                mint = pool.tokenMint,
                 isSeekerNative = pool.isSeekerNative,
-                size = 32.dp,
+                size = 34.dp,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -824,7 +945,7 @@ private fun PoolRow(
                     }
                 }
                 Text(
-                    text = "${Formatters.formatDexName(pool.dex)} · Liq ${Formatters.formatCompactUsd(pool.liquidityUsd)} · ${Formatters.formatPoolAge(pool.poolAgeHours)}",
+                    text = "${Formatters.formatDexName(pool.dex)} · ${Formatters.formatCompactUsd(pool.liquidityUsd)} · ${Formatters.formatPoolAge(pool.poolAgeHours)}",
                     style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -832,12 +953,13 @@ private fun PoolRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = Formatters.formatPrice(pool.priceUsd),
                 style = TabularNumberStyle.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                maxLines = 1,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(
@@ -851,6 +973,7 @@ private fun PoolRow(
                         fontWeight = FontWeight.Medium,
                         color = if (pool.change24hPct >= 0) PgColors.SafeGreen else PgColors.CriticalRed,
                     ),
+                    maxLines = 1,
                 )
                 PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade)
             }

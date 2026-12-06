@@ -8,10 +8,14 @@ import { PublicKey } from '@solana/web3.js';
 import { createApp } from '../server.mjs';
 import {
   KNOWN_MINTS,
+  backfillPoolRowsTokenMeta,
   computeTokenRiskAudit,
   detectSuspiciousSymbol,
+  extractIncludedTokenMap,
+  fetchMultiTokensMeta,
   normalizePoolRow,
   resolveTargetTokenPriceUsd,
+  sanitizeTokenImageUrl,
   selectBestPoolForMint,
 } from '../lib/coingecko.mjs';
 import {
@@ -763,6 +767,116 @@ test('P1-5 & P1-6: Quote-side pricing is exact, missing data never yields SAFE, 
   assert.ok(spoofAudit.findings.some((f) => f.code === 'HOMOGLYPH_IMPERSONATION'));
 });
 
+test('v1.3: Token avatar sanitization filters missing.png placeholders and multi-token backfill resolves missing icons in 1 batch', async () => {
+  assert.equal(
+    sanitizeTokenImageUrl('https://coin-images.coingecko.com/coins/images/4128/small/solana.png'),
+    'https://coin-images.coingecko.com/coins/images/4128/small/solana.png',
+  );
+  assert.equal(sanitizeTokenImageUrl('https://static.coingecko.com/s/missing_large.png'), null);
+  assert.equal(sanitizeTokenImageUrl('https://assets.coingecko.com/coins/images/missing.png'), null);
+  assert.equal(sanitizeTokenImageUrl('https://cdn.example.com/tokens/missing?v=1'), null);
+  assert.equal(sanitizeTokenImageUrl('   '), null);
+  assert.equal(sanitizeTokenImageUrl('data:image/png;base64,abc'), null);
+
+  const mintWithIcon = makeMint('tok-with-icon');
+  const mintMissingPlaceholder = makeMint('tok-missing-placeholder');
+  const mintNoIncluded = makeMint('tok-no-included');
+
+  const includedMap = extractIncludedTokenMap({
+    included: [
+      {
+        id: `solana_${mintWithIcon}`,
+        type: 'token',
+        attributes: {
+          address: mintWithIcon,
+          name: 'Valid Coin',
+          symbol: 'VALID',
+          image_url: 'https://coin-images.coingecko.com/coins/images/1/small/valid.png',
+        },
+      },
+      {
+        id: `solana_${mintMissingPlaceholder}`,
+        type: 'token',
+        attributes: {
+          address: mintMissingPlaceholder,
+          name: 'Placeholder Coin',
+          symbol: 'PLACE',
+          image_url: 'https://assets.coingecko.com/coins/images/missing.png',
+        },
+      },
+    ],
+  });
+
+  assert.equal(
+    includedMap.get(mintWithIcon)?.imageUrl,
+    'https://coin-images.coingecko.com/coins/images/1/small/valid.png',
+  );
+  assert.equal(includedMap.get(mintMissingPlaceholder)?.imageUrl, null);
+
+  const rows = [
+    { tokenMint: mintWithIcon, symbol: 'VALID', name: 'VALID', imageUrl: includedMap.get(mintWithIcon).imageUrl },
+    { tokenMint: mintMissingPlaceholder, symbol: 'PLACE', name: 'PLACE', imageUrl: null },
+    { tokenMint: mintNoIncluded, symbol: 'TAIL', name: 'TAIL', imageUrl: null },
+  ];
+
+  let multiCalls = 0;
+  const proofs = [];
+  await backfillPoolRowsTokenMeta(rows, {
+    proofs,
+    fetchMultiFn: (mints) =>
+      fetchMultiTokensMeta(mints, {
+        fetchFn: async (endpointPath) => {
+          multiCalls += 1;
+          assert.ok(endpointPath.startsWith('/onchain/networks/solana/tokens/multi/'));
+          assert.ok(endpointPath.includes(mintMissingPlaceholder));
+          assert.ok(endpointPath.includes(mintNoIncluded));
+          return {
+            data: {
+              data: [
+                {
+                  id: `solana_${mintMissingPlaceholder}`,
+                  type: 'token',
+                  attributes: {
+                    address: mintMissingPlaceholder,
+                    name: 'Placeholder Resolved',
+                    symbol: 'PLACE',
+                    image_url: 'https://coin-images.coingecko.com/coins/images/2/small/place.png',
+                  },
+                },
+                {
+                  id: `solana_${mintNoIncluded}`,
+                  type: 'token',
+                  attributes: {
+                    address: mintNoIncluded,
+                    name: 'Long Tail Token',
+                    symbol: 'TAIL',
+                    image_url: 'https://assets.coingecko.com/coins/images/missing.png',
+                  },
+                },
+              ],
+            },
+            proof: {
+              provider: 'CoinGecko API',
+              endpoint: endpointPath,
+              status: 200,
+              latencyMs: 42,
+              cached: false,
+              fetchedAt: new Date().toISOString(),
+            },
+          };
+        },
+      }),
+  });
+
+  assert.equal(multiCalls, 1, 'Missing token avatars must be backfilled in a single batch call');
+  assert.equal(proofs.length, 1);
+  assert.equal(rows[0].imageUrl, 'https://coin-images.coingecko.com/coins/images/1/small/valid.png');
+  assert.equal(rows[1].imageUrl, 'https://coin-images.coingecko.com/coins/images/2/small/place.png');
+  assert.equal(rows[1].name, 'Placeholder Resolved');
+  assert.equal(rows[2].imageUrl, null);
+  assert.equal(rows[2].name, 'Long Tail Token');
+});
+
 test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/SKR/audit, /widget/summary, /wallet/seeker-profile, /guard, /swap', async () => {
   const fav = await app.request('/favicon.ico');
   assert.equal(fav.status, 200);
@@ -771,6 +885,7 @@ test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/S
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.ok, true);
+  assert.equal(health.version, '1.3.0');
   assert.equal(health.attribution, 'Data by CoinGecko API');
   assert.equal(health.coingecko.configured, true);
   assert.ok(!JSON.stringify(health).includes('CG-'), 'API key must never appear in health response');
@@ -780,10 +895,38 @@ test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/S
   const wl = await wlRes.json();
   assert.ok(Array.isArray(wl.items) && wl.items.length >= 4);
   assert.equal(wl.items[0].tokenMint, KNOWN_MINTS.SKR);
+  assert.ok(
+    typeof wl.items[0].imageUrl === 'string' && wl.items[0].imageUrl.startsWith('https://'),
+    `SKR must have a real https imageUrl, got: ${wl.items[0].imageUrl}`,
+  );
+  let featuredWithIcon = 0;
   for (const item of wl.items) {
     assert.ok(item.liquidityUsd > 0, `Featured item ${item.symbol} must have positive liquidity`);
     assert.equal(detectSuspiciousSymbol(item.symbol, item.pairLabel).suspicious, false);
+    if (item.imageUrl !== null) {
+      assert.ok(item.imageUrl.startsWith('https://'), `Invalid imageUrl for ${item.symbol}: ${item.imageUrl}`);
+      assert.ok(!item.imageUrl.toLowerCase().includes('missing.png'), `Placeholder leaked for ${item.symbol}`);
+      featuredWithIcon += 1;
+    }
   }
+  assert.ok(
+    featuredWithIcon >= Math.max(3, Math.floor(wl.items.length * 0.7)),
+    `Expected most featured pools to have real avatars, got ${featuredWithIcon}/${wl.items.length}`,
+  );
+
+  const searchRes = await app.request('/api/v1/search?q=SOL');
+  assert.equal(searchRes.status, 200);
+  const searchBody = await searchRes.json();
+  assert.ok(Array.isArray(searchBody.items) && searchBody.items.length >= 1);
+  let searchWithIcon = 0;
+  for (const item of searchBody.items) {
+    if (item.imageUrl !== null) {
+      assert.ok(item.imageUrl.startsWith('https://'));
+      assert.ok(!item.imageUrl.toLowerCase().includes('missing.png'));
+      searchWithIcon += 1;
+    }
+  }
+  assert.ok(searchWithIcon >= 1, 'Search results for SOL must include real token imageUrl');
 
   const auditRes = await app.request(`/api/v1/token/${KNOWN_MINTS.SKR}/audit`);
   assert.equal(auditRes.status, 200);
@@ -809,7 +952,13 @@ test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/S
   const widget = await widgetRes.json();
   assert.equal(widget.deviceBound, false);
   assert.equal(widget.activeAlertCount, 0);
-  assert.ok(widget.tokens.length >= 2);
+  assert.equal(widget.tokens.length, 4);
+  for (const tok of widget.tokens) {
+    assert.ok(
+      typeof tok.imageUrl === 'string' && tok.imageUrl.startsWith('https://') && !tok.imageUrl.includes('missing.png'),
+      `Widget token ${tok.symbol} must include a real imageUrl, got: ${tok.imageUrl}`,
+    );
+  }
   assert.equal(widget.attribution, 'Data by CoinGecko API');
 
   // Authenticated drill + widget bound check
@@ -822,6 +971,10 @@ test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/S
   assert.equal(drillRes.status, 201);
   const drillBody = await drillRes.json();
   assert.equal(drillBody.alert.isTestDrill, true);
+  assert.ok(
+    typeof drillBody.alert.imageUrl === 'string' && drillBody.alert.imageUrl.startsWith('https://'),
+    `Drill alert should include cached SKR imageUrl, got: ${drillBody.alert.imageUrl}`,
+  );
 
   const boundWidget = await (
     await app.request('/api/v1/widget/summary', { headers: { 'X-Device-Token': reg.deviceToken } })

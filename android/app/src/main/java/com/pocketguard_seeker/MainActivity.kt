@@ -14,6 +14,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,11 +58,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketguard_seeker.data.ExitRequest
 import com.pocketguard_seeker.ui.components.EmergencyExitSheet
 import com.pocketguard_seeker.ui.components.LiveProofSheet
+import com.pocketguard_seeker.ui.components.PgEaseOut
 import com.pocketguard_seeker.ui.components.ThresholdConfigSheet
 import com.pocketguard_seeker.ui.components.WalletProfileSheet
 import com.pocketguard_seeker.ui.screens.AlertsScreen
 import com.pocketguard_seeker.ui.screens.ScanScreen
 import com.pocketguard_seeker.ui.screens.ShieldScreen
+import com.pocketguard_seeker.ui.screens.TokenDetailPreview
 import com.pocketguard_seeker.ui.screens.TokenDetailScreen
 import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.PocketguardSeekerTheme
@@ -132,7 +141,15 @@ private fun PocketGuardRoot(
         viewModel.closeTokenDetail()
     }
 
-    val ruleByMint = uiState.rules.associateBy { it.tokenMint }
+    val ruleByMint = remember(uiState.rules) { uiState.rules.associateBy { it.tokenMint } }
+    val tokenImageByMint = remember(uiState.watchlist, uiState.searchResults) {
+        buildMap {
+            (uiState.watchlist + uiState.searchResults.orEmpty()).forEach { p ->
+                val url = p.imageUrl
+                if (!url.isNullOrBlank()) put(p.tokenMint, url)
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().background(PgColors.BgCanvas),
@@ -210,126 +227,195 @@ private fun PocketGuardRoot(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            val detail = uiState.tokenDetail
-            if (detail != null) {
-                TokenDetailScreen(
-                    state = detail,
-                    existingRule = ruleByMint[detail.mint],
-                    onBack = { viewModel.closeTokenDetail() },
-                    onRetry = { viewModel.openTokenDetail(detail.mint) },
-                    onConfigureRule = { audit ->
-                        viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
-                    },
-                    onOpenExit = { audit ->
-                        val amount = ruleByMint[audit.mint]?.emergencyAmountAtomic ?: "100000000"
-                        viewModel.openEmergencyExit(
-                            ExitRequest(
-                                inputMint = audit.mint,
-                                symbol = audit.symbol,
-                                amountAtomic = amount,
-                            )
-                        )
-                    },
-                    onOpenProofs = { viewModel.openProofs(it) },
-                )
-            } else {
-                when (uiState.activeTab) {
-                    MainTab.SHIELD -> ShieldScreen(
-                        walletAddress = uiState.walletAddress,
-                        seekerProfile = uiState.seekerProfile,
-                        isWalletBusy = uiState.isWalletBusy,
-                        isServiceRunning = serviceRunning,
-                        streamState = streamState,
-                        watchlist = uiState.watchlist,
-                        searchQuery = uiState.searchQuery,
-                        searchResults = uiState.searchResults,
-                        isSearching = uiState.isSearching,
-                        isLoadingWatchlist = uiState.isLoadingWatchlist,
-                        watchlistError = uiState.watchlistError,
-                        rules = uiState.rules,
-                        proofs = uiState.watchlistProofs,
-                        isRunningDrill = uiState.isRunningDrill,
-                        drillBanner = uiState.drillBanner,
-                        onConnectWallet = { viewModel.connectWallet(activity) },
-                        onOpenWalletProfile = { viewModel.openWalletSheet() },
-                        onToggleGuardService = { enable ->
-                            if (enable) {
-                                runWithNotificationPermission { viewModel.toggleGuardService(true) }
-                            } else {
-                                viewModel.toggleGuardService(false)
-                            }
+            val showingDetail = uiState.tokenDetail != null
+            AnimatedContent(
+                targetState = showingDetail,
+                transitionSpec = {
+                    if (targetState) {
+                        (fadeIn(tween(190, easing = PgEaseOut)) +
+                            slideInHorizontally(tween(190, easing = PgEaseOut)) { it / 14 }) togetherWith
+                            (fadeOut(tween(150, easing = PgEaseOut)) +
+                                slideOutHorizontally(tween(150, easing = PgEaseOut)) { -it / 24 })
+                    } else {
+                        (fadeIn(tween(180, easing = PgEaseOut)) +
+                            slideInHorizontally(tween(180, easing = PgEaseOut)) { -it / 18 }) togetherWith
+                            (fadeOut(tween(160, easing = PgEaseOut)) +
+                                slideOutHorizontally(tween(160, easing = PgEaseOut)) { it / 14 })
+                    }
+                },
+                label = "pg_root_nav",
+            ) { isDetail ->
+                val detail = uiState.tokenDetail
+                if (isDetail && detail != null) {
+                    TokenDetailScreen(
+                        state = detail,
+                        existingRule = ruleByMint[detail.mint],
+                        onBack = { viewModel.closeTokenDetail() },
+                        onRetry = { viewModel.openTokenDetail(detail.mint, detail.preview) },
+                        onSelectOhlcvPeriod = { period -> viewModel.selectOhlcvPeriod(period) },
+                        onConfigureRule = { audit ->
+                            viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
                         },
-                        onRunDrainDrill = {
-                            runWithNotificationPermission { viewModel.runDrainDrill() }
-                        },
-                        onRefreshWatchlist = { viewModel.refreshWatchlist() },
-                        onSearchQueryChange = { viewModel.onSearchQueryChange(it) },
-                        onSelectPool = { pool -> viewModel.openTokenDetail(pool.tokenMint) },
-                        onConfigureRule = { pool ->
-                            viewModel.openRuleEditor(pool.tokenMint, pool.symbol, pool.liquidityUsd)
-                        },
-                        onOpenExitForPool = { pool ->
-                            val amount = ruleByMint[pool.tokenMint]?.emergencyAmountAtomic ?: "100000000"
+                        onOpenExit = { audit ->
+                            val amount = ruleByMint[audit.mint]?.emergencyAmountAtomic ?: "100000000"
                             viewModel.openEmergencyExit(
                                 ExitRequest(
-                                    inputMint = pool.tokenMint,
-                                    symbol = pool.symbol,
+                                    inputMint = audit.mint,
+                                    symbol = audit.symbol,
                                     amountAtomic = amount,
                                 )
                             )
                         },
                         onOpenProofs = { viewModel.openProofs(it) },
                     )
-
-                    MainTab.SCAN -> ScanScreen(
-                        state = uiState.scan,
-                        onInputChange = { viewModel.updateScanInput(it) },
-                        onRunAudit = { viewModel.runScanAudit(it) },
-                        onAddGuard = { audit ->
-                            viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
+                } else {
+                    AnimatedContent(
+                        targetState = uiState.activeTab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val enterShift = if (forward) 1 else -1
+                            (fadeIn(tween(180, easing = PgEaseOut)) +
+                                slideInHorizontally(tween(180, easing = PgEaseOut)) { (it / 28) * enterShift }) togetherWith
+                                (fadeOut(tween(140, easing = PgEaseOut)) +
+                                    slideOutHorizontally(tween(140, easing = PgEaseOut)) { -(it / 32) * enterShift })
                         },
-                        onSwapViaMwa = { audit ->
-                            viewModel.openEmergencyExit(
-                                ExitRequest(
-                                    inputMint = audit.mint,
-                                    symbol = audit.symbol,
-                                )
+                        label = "pg_tab_switch",
+                    ) { tab ->
+                        when (tab) {
+                            MainTab.SHIELD -> ShieldScreen(
+                                walletAddress = uiState.walletAddress,
+                                seekerProfile = uiState.seekerProfile,
+                                isWalletBusy = uiState.isWalletBusy,
+                                isServiceRunning = serviceRunning,
+                                streamState = streamState,
+                                watchlist = uiState.watchlist,
+                                searchQuery = uiState.searchQuery,
+                                searchResults = uiState.searchResults,
+                                isSearching = uiState.isSearching,
+                                isLoadingWatchlist = uiState.isLoadingWatchlist,
+                                isRefreshingWatchlist = uiState.isRefreshingWatchlist,
+                                watchlistError = uiState.watchlistError,
+                                rules = uiState.rules,
+                                proofs = uiState.watchlistProofs,
+                                isRunningDrill = uiState.isRunningDrill,
+                                drillBanner = uiState.drillBanner,
+                                onConnectWallet = { viewModel.connectWallet(activity) },
+                                onOpenWalletProfile = { viewModel.openWalletSheet() },
+                                onToggleGuardService = { enable ->
+                                    if (enable) {
+                                        runWithNotificationPermission { viewModel.toggleGuardService(true) }
+                                    } else {
+                                        viewModel.toggleGuardService(false)
+                                    }
+                                },
+                                onRunDrainDrill = {
+                                    runWithNotificationPermission { viewModel.runDrainDrill() }
+                                },
+                                onRefreshWatchlist = { viewModel.refreshWatchlist(isUserPull = true) },
+                                onSearchQueryChange = { viewModel.onSearchQueryChange(it) },
+                                onSelectPool = { pool ->
+                                    viewModel.openTokenDetail(
+                                        mint = pool.tokenMint,
+                                        preview = TokenDetailPreview(
+                                            symbol = pool.symbol,
+                                            name = pool.name,
+                                            priceUsd = pool.priceUsd,
+                                            change24hPct = pool.change24hPct,
+                                            liquidityUsd = pool.liquidityUsd,
+                                            dex = pool.dex,
+                                            pairLabel = pool.pairLabel,
+                                            imageUrl = pool.imageUrl,
+                                            isSeekerNative = pool.isSeekerNative,
+                                            poolHealthScore = pool.riskScore,
+                                            poolHealthGrade = pool.riskGrade,
+                                        ),
+                                    )
+                                },
+                                onConfigureRule = { pool ->
+                                    viewModel.openRuleEditor(pool.tokenMint, pool.symbol, pool.liquidityUsd)
+                                },
+                                onOpenExitForPool = { pool ->
+                                    val amount = ruleByMint[pool.tokenMint]?.emergencyAmountAtomic ?: "100000000"
+                                    viewModel.openEmergencyExit(
+                                        ExitRequest(
+                                            inputMint = pool.tokenMint,
+                                            symbol = pool.symbol,
+                                            amountAtomic = amount,
+                                        )
+                                    )
+                                },
+                                onOpenProofs = { viewModel.openProofs(it) },
                             )
-                        },
-                        onOpenFullDetail = { mint -> viewModel.openTokenDetail(mint) },
-                        onOpenProofs = { viewModel.openProofs(it) },
-                    )
 
-                    MainTab.ALERTS -> AlertsScreen(
-                        alerts = alerts,
-                        rules = uiState.rules,
-                        isServiceRunning = serviceRunning,
-                        streamState = streamState,
-                        isRunningDrill = uiState.isRunningDrill,
-                        drillBanner = uiState.drillBanner,
-                        proofs = uiState.watchlistProofs,
-                        onRunDrainDrill = {
-                            runWithNotificationPermission { viewModel.runDrainDrill() }
-                        },
-                        onRefreshAlerts = {
-                            viewModel.refreshAlerts()
-                            viewModel.refreshRules()
-                        },
-                        onDeleteRule = { viewModel.deleteRule(it) },
-                        onEmergencyExit = { alert ->
-                            viewModel.openEmergencyExit(
-                                ExitRequest(
-                                    inputMint = alert.action.inputMint,
-                                    symbol = alert.symbol,
-                                    amountAtomic = alert.action.amountAtomic,
-                                    slippageBps = alert.action.slippageBps,
-                                    alertId = alert.alertId,
-                                    alertTitle = alert.title,
-                                )
+                            MainTab.SCAN -> ScanScreen(
+                                state = uiState.scan,
+                                onInputChange = { viewModel.updateScanInput(it) },
+                                onRunAudit = { viewModel.runScanAudit(it) },
+                                onAddGuard = { audit ->
+                                    viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
+                                },
+                                onSwapViaMwa = { audit ->
+                                    viewModel.openEmergencyExit(
+                                        ExitRequest(
+                                            inputMint = audit.mint,
+                                            symbol = audit.symbol,
+                                        )
+                                    )
+                                },
+                                onOpenFullDetail = { audit ->
+                                    viewModel.openTokenDetail(
+                                        mint = audit.mint,
+                                        preview = TokenDetailPreview(
+                                            symbol = audit.symbol,
+                                            name = audit.name,
+                                            priceUsd = audit.priceUsd,
+                                            change24hPct = audit.change24hPct,
+                                            liquidityUsd = audit.liquidityUsd,
+                                            dex = audit.primaryPool?.dex.orEmpty(),
+                                            pairLabel = audit.primaryPool?.pairLabel ?: audit.symbol,
+                                            imageUrl = audit.imageUrl,
+                                            isSeekerNative = audit.isSeekerNative,
+                                            poolHealthScore = audit.primaryPool?.riskScore,
+                                            poolHealthGrade = audit.primaryPool?.riskGrade,
+                                        ),
+                                    )
+                                },
+                                onOpenProofs = { viewModel.openProofs(it) },
                             )
-                        },
-                        onOpenProofs = { viewModel.openProofs(it) },
-                    )
+
+                            MainTab.ALERTS -> AlertsScreen(
+                                alerts = alerts,
+                                rules = uiState.rules,
+                                tokenImageByMint = tokenImageByMint,
+                                isServiceRunning = serviceRunning,
+                                streamState = streamState,
+                                isRunningDrill = uiState.isRunningDrill,
+                                drillBanner = uiState.drillBanner,
+                                proofs = uiState.watchlistProofs,
+                                onRunDrainDrill = {
+                                    runWithNotificationPermission { viewModel.runDrainDrill() }
+                                },
+                                onRefreshAlerts = {
+                                    viewModel.refreshAlerts()
+                                    viewModel.refreshRules()
+                                },
+                                onDeleteRule = { viewModel.deleteRule(it) },
+                                onEmergencyExit = { alert ->
+                                    viewModel.openEmergencyExit(
+                                        ExitRequest(
+                                            inputMint = alert.action.inputMint,
+                                            symbol = alert.symbol,
+                                            amountAtomic = alert.action.amountAtomic,
+                                            slippageBps = alert.action.slippageBps,
+                                            alertId = alert.alertId,
+                                            alertTitle = alert.title,
+                                        )
+                                    )
+                                },
+                                onOpenProofs = { viewModel.openProofs(it) },
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -26,13 +26,77 @@ export const STABLECOIN_MINTS = new Set([
 ]);
 
 const MAX_CACHE_ENTRIES = 350;
+const MAX_TOKEN_IMAGE_CACHE = 500;
 const cache = new Map();
+const knownTokenImageCache = new Map();
 const stats = {
   liveCalls: 0,
   cacheHits: 0,
   errors: 0,
   lastCallAt: null,
 };
+
+export function sanitizeTokenImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('missing.png') ||
+    lower.includes('missing_large') ||
+    lower.includes('missing_small') ||
+    lower.includes('missing_thumb') ||
+    /\/missing(?:[._/?#-]|$)/.test(lower)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function rememberTokenImage(mint, rawUrl) {
+  const cleanMint = String(mint || '').trim();
+  const cleanUrl = sanitizeTokenImageUrl(rawUrl);
+  if (!cleanMint || !cleanUrl) return null;
+  if (knownTokenImageCache.size >= MAX_TOKEN_IMAGE_CACHE && !knownTokenImageCache.has(cleanMint)) {
+    const oldest = knownTokenImageCache.keys().next().value;
+    if (oldest !== undefined) knownTokenImageCache.delete(oldest);
+  }
+  knownTokenImageCache.set(cleanMint, cleanUrl);
+  return cleanUrl;
+}
+
+export function getCachedTokenImageUrl(mint) {
+  const cleanMint = String(mint || '').trim();
+  if (!cleanMint) return null;
+  return knownTokenImageCache.get(cleanMint) || null;
+}
+
+function formatDexDisplay(dexId) {
+  const raw = String(dexId || '').trim();
+  if (!raw) return 'Solana DEX';
+  const map = {
+    orca: 'Orca',
+    meteora: 'Meteora',
+    pumpswap: 'PumpSwap',
+    pump_swap: 'PumpSwap',
+    'pump-swap': 'PumpSwap',
+    raydium: 'Raydium',
+    'raydium-clmm': 'Raydium CLMM',
+    raydium_clmm: 'Raydium CLMM',
+    whirlpool: 'Whirlpool',
+    phoenix: 'Phoenix',
+    lifinity: 'Lifinity',
+    jupiter: 'Jupiter',
+  };
+  const hit = map[raw.toLowerCase()];
+  if (hit) return hit;
+  return raw
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(' ');
+}
 
 function getConfig() {
   const apiKey = (process.env.COINGECKO_API_KEY || '').trim();
@@ -98,7 +162,7 @@ export async function cgFetch(path, { ttlMs = 25000 } = {}) {
       headers: {
         [cfg.headerName]: cfg.apiKey,
         Accept: 'application/json',
-        'User-Agent': 'PocketGuard-Seeker-Proxy/1.1',
+        'User-Agent': 'PocketGuard-Seeker-Proxy/1.3',
       },
       signal: AbortSignal.timeout(14000),
     });
@@ -235,9 +299,99 @@ export async function fetchPoolOhlcv(poolAddress, timeframe = 'minute', aggregat
 
 export async function searchSolanaPools(query) {
   return cgFetch(
-    `/onchain/search/pools?query=${encodeURIComponent(query)}&network=solana&page=1`,
+    `/onchain/search/pools?query=${encodeURIComponent(query)}&network=solana&page=1&include=base_token,quote_token`,
     { ttlMs: 25000 },
   );
+}
+
+export function extractIncludedTokenMap(payload) {
+  const map = new Map();
+  const list = Array.isArray(payload?.included) ? payload.included : [];
+  for (const item of list) {
+    if (item?.type !== 'token') continue;
+    const attr = item?.attributes || {};
+    const mint = String(attr.address || extractMintFromRelId(item?.id) || '').trim();
+    if (!mint) continue;
+    const imageUrl = sanitizeTokenImageUrl(attr.image_url);
+    if (imageUrl) rememberTokenImage(mint, imageUrl);
+    map.set(mint, {
+      mint,
+      symbol: attr.symbol ? String(attr.symbol).trim() : null,
+      name: attr.name ? String(attr.name).trim() : null,
+      imageUrl,
+      decimals: toNullableNum(attr.decimals),
+    });
+  }
+  return map;
+}
+
+export async function fetchMultiTokensMeta(mints, { fetchFn = cgFetch } = {}) {
+  const unique = Array.from(
+    new Set((Array.isArray(mints) ? mints : []).map((m) => String(m || '').trim()).filter(Boolean)),
+  ).sort();
+  const metaByMint = new Map();
+  const proofs = [];
+  if (unique.length === 0) return { metaByMint, proofs };
+
+  // CoinGecko /tokens/multi supports up to 30 addresses in a single call
+  for (let i = 0; i < unique.length; i += 30) {
+    const chunk = unique.slice(i, i + 30);
+    const path = `/onchain/networks/solana/tokens/multi/${chunk.map(encodeURIComponent).join(',')}`;
+    const res = await fetchFn(path, { ttlMs: 300_000 });
+    if (res?.proof) proofs.push(res.proof);
+    const items = Array.isArray(res?.data?.data) ? res.data.data : [];
+    for (const token of items) {
+      const attr = token?.attributes || {};
+      const mint = String(attr.address || extractMintFromRelId(token?.id) || '').trim();
+      if (!mint) continue;
+      const imageUrl = sanitizeTokenImageUrl(attr.image_url);
+      if (imageUrl) rememberTokenImage(mint, imageUrl);
+      metaByMint.set(mint, {
+        mint,
+        symbol: attr.symbol ? String(attr.symbol).trim() : null,
+        name: attr.name ? String(attr.name).trim() : null,
+        imageUrl,
+        decimals: toNullableNum(attr.decimals),
+      });
+    }
+  }
+  return { metaByMint, proofs };
+}
+
+export async function backfillPoolRowsTokenMeta(
+  rows,
+  { fetchMultiFn = fetchMultiTokensMeta, proofs = [] } = {},
+) {
+  const missingMints = [];
+  for (const row of rows) {
+    if (!row?.tokenMint) continue;
+    const cleanExisting = sanitizeTokenImageUrl(row.imageUrl);
+    row.imageUrl = cleanExisting;
+    if (cleanExisting) {
+      rememberTokenImage(row.tokenMint, cleanExisting);
+    } else {
+      missingMints.push(row.tokenMint);
+    }
+  }
+  if (missingMints.length === 0) return proofs;
+
+  try {
+    const { metaByMint, proofs: multiProofs } = await fetchMultiFn(missingMints);
+    proofs.push(...multiProofs);
+    for (const row of rows) {
+      const meta = metaByMint.get(row.tokenMint);
+      if (!meta) continue;
+      if (!row.imageUrl && meta.imageUrl) {
+        row.imageUrl = meta.imageUrl;
+      }
+      if (meta.name && (!row.name || row.name === row.pairLabel || row.name === row.symbol)) {
+        row.name = meta.name;
+      }
+    }
+  } catch {
+    // Non-fatal: keep pool rows available even if batch icon enrichment temporarily fails
+  }
+  return proofs;
 }
 
 /**
@@ -351,6 +505,9 @@ export function normalizePoolRow(pool, extras = {}) {
     suspiciousSymbol: symbolCheck.suspicious,
   });
 
+  const cleanImageUrl = sanitizeTokenImageUrl(extras.imageUrl);
+  if (cleanImageUrl && targetMint) rememberTokenImage(targetMint, cleanImageUrl);
+
   return {
     poolAddress: attr.address || extractMintFromRelId(pool?.id),
     tokenMint: targetMint,
@@ -360,7 +517,7 @@ export function normalizePoolRow(pool, extras = {}) {
     name: extras.tokenName || name,
     pairLabel: name,
     dex: dexId,
-    imageUrl: extras.imageUrl || null,
+    imageUrl: cleanImageUrl,
     isSeekerNative: targetMint === KNOWN_MINTS.SKR,
     priceUsd,
     liquidityUsd,
@@ -637,7 +794,7 @@ export function computeTokenRiskAudit({ mint, tokenInfo, pools, topHolders, trad
       severity: 'SAFE',
       title: 'Active pool liquidity',
       value: `$${Math.round(liquidityUsd).toLocaleString('en-US')}`,
-      detail: `Primary pool on ${poolRow?.dex || 'Solana DEX'} holds active depth for exits.`,
+      detail: `Primary pool on ${formatDexDisplay(poolRow?.dex)} holds active depth for exits.`,
     });
   }
 
@@ -800,7 +957,7 @@ export function computeTokenRiskAudit({ mint, tokenInfo, pools, topHolders, trad
     name: attr.name || poolRow?.name || 'Unknown Solana Token',
     symbol: resolvedSymbol,
     decimals: rpcMintInfo?.decimals ?? toNum(attr.decimals, 6),
-    imageUrl: attr.image_url || null,
+    imageUrl: rememberTokenImage(mint, attr.image_url) || sanitizeTokenImageUrl(attr.image_url),
     isSeekerNative: mint === KNOWN_MINTS.SKR,
     gtScore: attr.gt_score != null ? Number(toNum(attr.gt_score).toFixed(1)) : null,
     priceUsd: poolRow?.priceUsd || toNum(attr.price_usd, 0),
@@ -864,11 +1021,12 @@ export async function fetchFeaturedWatchlist() {
   const [skrInfoRes, skrPoolsRes, topPoolsRes, longTailRes] = await Promise.allSettled([
     fetchTokenInfo(KNOWN_MINTS.SKR),
     fetchTokenPools(KNOWN_MINTS.SKR),
-    cgFetch('/onchain/pools/megafilter?networks=solana&reserve_in_usd_min=50000&sort=h24_volume_usd_desc&page=1', {
-      ttlMs: 25000,
-    }),
     cgFetch(
-      '/onchain/pools/megafilter?networks=solana&reserve_in_usd_min=8000&reserve_in_usd_max=180000&h24_volume_usd_min=15000&sort=h24_volume_usd_desc&page=1',
+      '/onchain/pools/megafilter?networks=solana&reserve_in_usd_min=50000&sort=h24_volume_usd_desc&page=1&include=base_token,quote_token',
+      { ttlMs: 25000 },
+    ),
+    cgFetch(
+      '/onchain/pools/megafilter?networks=solana&reserve_in_usd_min=8000&reserve_in_usd_max=180000&h24_volume_usd_min=15000&sort=h24_volume_usd_desc&page=1&include=base_token,quote_token',
       { ttlMs: 25000 },
     ),
   ]);
@@ -883,7 +1041,7 @@ export async function fetchFeaturedWatchlist() {
         mint: KNOWN_MINTS.SKR,
         symbol: attr.symbol || 'SKR',
         tokenName: attr.name || 'Seeker',
-        imageUrl: attr.image_url || null,
+        imageUrl: sanitizeTokenImageUrl(attr.image_url),
         tokenPriceUsd: toNum(attr.price_usd, 0),
       });
       results.push({ ...row, category: 'SEEKER_NATIVE' });
@@ -894,9 +1052,15 @@ export async function fetchFeaturedWatchlist() {
   const addPoolBatch = (settled, category, maxAdd, minReserveUsd, maxReserveUsd = 500_000_000) => {
     if (settled.status !== 'fulfilled') return;
     proofs.push(settled.value.proof);
+    const includedMap = extractIncludedTokenMap(settled.value.data);
     let added = 0;
     for (const pool of settled.value.data?.data || []) {
-      const row = normalizePoolRow(pool);
+      const baseMint = extractMintFromRelId(pool?.relationships?.base_token?.data?.id);
+      const tokenMeta = includedMap.get(baseMint);
+      const row = normalizePoolRow(pool, {
+        tokenName: tokenMeta?.name || undefined,
+        imageUrl: tokenMeta?.imageUrl || null,
+      });
       if (!row.tokenMint || seenMints.has(row.tokenMint)) continue;
       if (row.priceUsd <= 0 || row.liquidityUsd < minReserveUsd || row.liquidityUsd > maxReserveUsd) continue;
       if (STABLECOIN_MINTS.has(row.tokenMint)) continue;
@@ -914,6 +1078,8 @@ export async function fetchFeaturedWatchlist() {
 
   addPoolBatch(topPoolsRes, 'ACTIVE_LIQUID', 5, 50_000, 500_000_000);
   addPoolBatch(longTailRes, 'LONG_TAIL_WATCH', 6, 5_000, 250_000);
+
+  await backfillPoolRowsTokenMeta(results, { proofs });
 
   return {
     items: results,

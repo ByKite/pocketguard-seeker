@@ -20,12 +20,41 @@ class SolanaTxAndFormatTest {
 
     @Test
     fun formatsMicroAndMacroPricesProperly() {
-        assertEquals("$0.00000177", Formatters.formatPrice(0.0000017733))
+        assertEquals("$0.0₅177", Formatters.formatPrice(0.0000017733))
+        assertEquals("$0.0₇10", Formatters.formatPrice(0.00000001))
+        assertEquals("$0.0₃45", Formatters.formatPrice(0.00045))
+        assertEquals("$0.0₃10", Formatters.formatPrice(0.0001))
+        assertEquals("$0.0₃999", Formatters.formatPrice(0.000999))
+        assertEquals("$0.001000", Formatters.formatPrice(0.0009999))
+        assertEquals("$0.001000", Formatters.formatPrice(0.001))
+        assertEquals("$0.0₁₀123", Formatters.formatPrice(0.00000000001234))
+        assertEquals("$0.00", Formatters.formatPrice(0.0))
+        assertEquals("$0.00", Formatters.formatPrice(-0.5))
+        assertEquals("$0.00", Formatters.formatPrice(Double.NaN))
+        assertEquals("$0.00", Formatters.formatPrice(Double.POSITIVE_INFINITY))
         assertEquals("$0.007773", Formatters.formatPrice(0.007772595))
         assertEquals("$57.8613", Formatters.formatPrice(57.86126))
         assertEquals("$44,939.26", Formatters.formatPrice(44939.2604))
         assertEquals("$450.0K", Formatters.formatCompactUsd(450019.24))
         assertEquals("$13.89M", Formatters.formatCompactUsd(13888185.11))
+    }
+
+    @Test
+    fun sanitizesTokenAvatarUrlsAndDropsPlaceholders() {
+        assertEquals(
+            "https://coin-images.coingecko.com/coins/images/4128/large/solana.png",
+            Formatters.sanitizeImageUrl("  https://coin-images.coingecko.com/coins/images/4128/large/solana.png  "),
+        )
+        assertNull(Formatters.sanitizeImageUrl(null))
+        assertNull(Formatters.sanitizeImageUrl(""))
+        assertNull(Formatters.sanitizeImageUrl("   "))
+        assertNull(Formatters.sanitizeImageUrl("https://assets.coingecko.com/coins/images/missing.png"))
+        assertNull(Formatters.sanitizeImageUrl("https://assets.coingecko.com/coins/images/missing_large.png"))
+        assertNull(Formatters.sanitizeImageUrl("https://assets.coingecko.com/coins/images/missing_small.png"))
+        assertNull(Formatters.sanitizeImageUrl("https://assets.coingecko.com/coins/images/missing_thumb.png"))
+        assertNull(Formatters.sanitizeImageUrl("https://www.geckoterminal.com/assets/missing?v=1"))
+        assertNull(Formatters.sanitizeImageUrl("data:image/png;base64,AAA"))
+        assertNull(Formatters.sanitizeImageUrl("javascript:alert(1)"))
     }
 
     @Test

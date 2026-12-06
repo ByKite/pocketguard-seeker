@@ -60,7 +60,7 @@ object PocketGuardJsonParser {
         name = o.optString("name", o.optString("symbol", "Unknown")),
         pairLabel = o.optString("pairLabel", ""),
         dex = o.optString("dex", "solana"),
-        imageUrl = o.optNullableString("imageUrl"),
+        imageUrl = Formatters.sanitizeImageUrl(o.optNullableString("imageUrl")),
         isSeekerNative = o.optBoolean("isSeekerNative", false),
         priceUsd = o.optDouble("priceUsd", 0.0).safeDouble(),
         liquidityUsd = o.optDouble("liquidityUsd", 0.0).safeDouble(),
@@ -143,7 +143,7 @@ object PocketGuardJsonParser {
             name = a.optString("name", "Unknown Token"),
             symbol = a.optString("symbol", "TOKEN"),
             decimals = a.optInt("decimals", 6),
-            imageUrl = a.optNullableString("imageUrl"),
+            imageUrl = Formatters.sanitizeImageUrl(a.optNullableString("imageUrl")),
             isSeekerNative = a.optBoolean("isSeekerNative", false),
             gtScore = a.optNullableDouble("gtScore"),
             priceUsd = a.optDouble("priceUsd", 0.0).safeDouble(),
@@ -306,6 +306,7 @@ object PocketGuardJsonParser {
             type = o.optString("type", "LIQUIDITY_DRAIN"),
             tokenMint = o.optString("tokenMint", PocketGuardConstants.SKR_MINT),
             poolAddress = o.optNullableString("poolAddress"),
+            imageUrl = Formatters.sanitizeImageUrl(o.optNullableString("imageUrl")),
             symbol = o.optString("symbol", "SKR"),
             pairLabel = o.optString("pairLabel", ""),
             title = o.optString("title", "Liquidity Drain Alert"),
@@ -386,6 +387,7 @@ object PocketGuardJsonParser {
                     WidgetToken(
                         mint = t.optString("mint", ""),
                         symbol = t.optString("symbol", ""),
+                        imageUrl = Formatters.sanitizeImageUrl(t.optNullableString("imageUrl")),
                         priceUsd = t.optDouble("priceUsd", 0.0).safeDouble(),
                         change24hPct = t.optDouble("change24hPct", 0.0).safeDouble(),
                         liquidityUsd = t.optDouble("liquidityUsd", 0.0).safeDouble(),
@@ -428,6 +430,9 @@ object PocketGuardApi {
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    val sharedHttpClient: OkHttpClient
+        get() = client
 
     private val sseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -531,8 +536,15 @@ object PocketGuardApi {
     suspend fun getTokenAudit(mint: String): AuditResponse =
         PocketGuardJsonParser.parseAuditResponse(getJson("/api/v1/token/$mint/audit"))
 
-    suspend fun getTokenOhlcv(mint: String, limit: Int = 36): OhlcvResponse =
-        PocketGuardJsonParser.parseOhlcv(getJson("/api/v1/token/$mint/ohlcv?timeframe=minute&aggregate=5&limit=$limit"))
+    suspend fun getTokenOhlcv(
+        mint: String,
+        timeframe: String = "minute",
+        aggregate: Int = 5,
+        limit: Int = 36,
+    ): OhlcvResponse =
+        PocketGuardJsonParser.parseOhlcv(
+            getJson("/api/v1/token/$mint/ohlcv?timeframe=$timeframe&aggregate=$aggregate&limit=$limit")
+        )
 
     suspend fun getWidgetSummaryRaw(context: Context): Pair<WidgetSummary, String> = withContext(Dispatchers.IO) {
         val creds = runCatching { ensureDeviceCredentials(context) }.getOrNull()
@@ -687,16 +699,16 @@ object PocketGuardApi {
     }
 
     suspend fun fetchTokenBitmap(url: String?): Bitmap? {
-        if (url.isNullOrBlank()) return null
-        bitmapCache.get(url)?.let { return it }
+        val cleanUrl = Formatters.sanitizeImageUrl(url) ?: return null
+        bitmapCache.get(cleanUrl)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val req = Request.Builder().url(url).get().build()
+                val req = Request.Builder().url(cleanUrl).get().build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val bytes = resp.body?.bytes() ?: return@use null
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also {
-                        bitmapCache.put(url, it)
+                        bitmapCache.put(cleanUrl, it)
                     }
                 }
             }.getOrNull()
