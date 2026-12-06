@@ -1,0 +1,87 @@
+# Solana dApp Store Publisher Manifest (dapp-store-cli)
+# Docs: https://docs.solanamobile.com/dapp-publishing/overview
+#
+# Release signing instructions:
+# 1. Generate a dedicated release keystore (never commit *.jks / *.keystore to git):
+#    keytool -genkeypair -v -keystore pocketguard-release.jks -alias pocketguard \
+#      -keyalg RSA -keysize 2048 -validity 10000
+# 2. Build signed release APK:
+#    ./gradlew assembleRelease -Pandroid.injected.signing.store.file=/path/to/pocketguard-release.jks ...
+# 3. Publish via Solana dApp Store CLI:
+#    npx dapp-store validate
+#    npx dapp-store create app -k <publisher-keypair.json> -u https://api.mainnet-beta.solana.com
+#    npx dapp-store create release -k <publisher-keypair.json> -b <android-build-tools-path> -u https://api.mainnet-beta.solana.com
+
+publisher:
+  name: PocketGuard Labs
+  website: https://pocketguard.thecode.blog
+  email: security@pocketguard.thecode.blog
+  support_email: security@pocketguard.thecode.blog
+
+app:
+  name: PocketGuard
+  address: "" # Populated automatically on `dapp-store create app`
+  android_package: com.pocketguard_seeker
+  urls:
+    license_url: https://github.com/ByKite/pocketguard-seeker/blob/main/LICENSE
+    copyright_url: https://github.com/ByKite/pocketguard-seeker
+    privacy_policy_url: https://pocketguard.thecode.blog/privacy
+    website: https://pocketguard.thecode.blog
+  media:
+    - purpose: icon
+      uri: ./assets/icon-512.png
+
+release:
+  address: "" # Populated automatically on `dapp-store create release`
+  media:
+    - purpose: icon
+      uri: ./assets/icon-512.png
+    - purpose: screenshot
+      uri: ./screenshots/01-shield-home.png
+    - purpose: screenshot
+      uri: ./screenshots/03-token-detail.png
+    - purpose: screenshot
+      uri: ./screenshots/04-scan-audit.png
+    - purpose: screenshot
+      uri: ./screenshots/05-lockscreen-alert.png
+    - purpose: screenshot
+      uri: ./screenshots/07-mwa-exit-receipt.png
+    - purpose: screenshot
+      uri: ./screenshots/09-glance-widget.png
+    - purpose: screenshot
+      uri: ./screenshots/02-live-proof.png
+  files:
+    - purpose: install
+      uri: ../app/build/outputs/apk/release/app-release.apk
+  catalog:
+    en-US:
+      name: PocketGuard
+      short_description: Real-time Solana pool drain alerts, QR rug-scan & 1-tap MWA USDC exits.
+      long_description: |
+        PocketGuard is a native Solana Seeker security shield powered by real-time CoinGecko API liquidity intelligence and Solana Mobile Wallet Adapter (MWA).
+
+        Key mobile-native features:
+        - Lock-Screen Liquidity Drain Shield: Persistent foreground SSE monitor fires high-priority alerts with haptic alarms and direct Emergency Exit to USDC actions via Jupiter + MWA.
+        - Seeker ($SKR) Native Guard & SGT Verification: Real Token-2022 Seeker Genesis Token (SGT) verification badge and pinned $SKR liquidity depth monitor.
+        - Scan Before You Buy: Zero-GMS CameraX + ZXing QR scanner and Android Share Sheet receiver for instant 4-point CoinGecko + Solana RPC risk audits (pool depth, Top-10 holder concentration, Mint/Freeze authorities, whale sell flow).
+        - Glance Home-Screen Widget: 4x2 live desktop shield showing SKR, SOL, JUP, and BONK health at a glance.
+
+        Market and pool telemetry: Data by CoinGecko API (https://www.coingecko.com/en/api).
+      new_in_version: Initial Seeker release with live SSE drain shield, CameraX QR risk audit, SGT verification, Glance widget, and MWA Safe Sign Mode.
+      saga_features: Native Seeker Genesis Token (SGT) Token-2022 Group verification, pinned $SKR shield, and Seed Vault / MWA hardware-backed emergency swap signing.
+  android_details:
+    locales:
+      - en-US
+    min_sdk: 26
+    version_code: 1
+    version: 1.0.0
+    cert_fingerprint: "" # Populated from release keystore SHA-256
+
+solana_mobile_dapp_publisher_portal:
+  google_store_package: ""
+  testing_instructions: |
+    1. Install PocketGuard alongside any MWA-compatible wallet (or Solana Mobile Fake Wallet on emulator).
+    2. Tap "Connect MWA" in the top bar to verify wallet connection and live SGT / $SKR RPC profile.
+    3. Tap "Run Lock-Screen Drain Drill" to trigger a live-quoted CoinGecko + Jupiter high-priority notification with vibration.
+    4. Tap "Emergency Exit to USDC" from the notification or Alerts tab; on 0-balance test wallets Safe Sign Mode signs the unsigned transaction via MWA and produces a Verified MWA Exit Receipt.
+    5. Open the Scan tab to test QR / paste / Share Sheet audits, and add the 4x2 PocketGuard Shield widget to the Android home screen.

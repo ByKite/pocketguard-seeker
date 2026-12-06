@@ -1,0 +1,909 @@
+package com.pocketguard_seeker.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pocketguard_seeker.data.ApiProof
+import com.pocketguard_seeker.data.EmergencyQuote
+import com.pocketguard_seeker.data.EmergencyTxResponse
+import com.pocketguard_seeker.data.ExitRequest
+import com.pocketguard_seeker.data.Formatters
+import com.pocketguard_seeker.data.GuardRule
+import com.pocketguard_seeker.data.PocketGuardConstants
+import com.pocketguard_seeker.data.SeekerProfile
+import com.pocketguard_seeker.data.VerifiedExitReceipt
+import com.pocketguard_seeker.ui.theme.MonoCodeStyle
+import com.pocketguard_seeker.ui.theme.PgColors
+import com.pocketguard_seeker.ui.theme.TabularNumberStyle
+import com.pocketguard_seeker.wallet.SolanaTxUtils
+import java.util.Locale
+
+private fun copyToClipboard(context: Context, label: String, value: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, value))
+    Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LiveProofSheet(
+    proofs: List<ApiProof>,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PgColors.Surface,
+        contentColor = PgColors.TextPrimary,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Live Data Provenance", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Server-side proxy verification · Zero API keys in APK",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PgColors.TextSecondary,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", tint = PgColors.TextSecondary)
+                }
+            }
+
+            if (proofs.isEmpty()) {
+                Text(
+                    "No telemetry proof entries yet. Pull to refresh or open a token audit.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PgColors.TextSecondary,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PgColors.BgCanvas)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp)),
+                ) {
+                    proofs.forEachIndexed { idx, proof ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = proof.provider,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (proof.provider.contains("CoinGecko", ignoreCase = true)) {
+                                        PgColors.SafeGreen
+                                    } else {
+                                        PgColors.SeekerMint
+                                    },
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StatusTag(
+                                        label = "HTTP ${proof.status}",
+                                        color = if (proof.status in 200..299) PgColors.SafeGreen else PgColors.CriticalRed,
+                                    )
+                                    StatusTag(
+                                        label = if (proof.cached) "CACHED" else "${proof.latencyMs}ms",
+                                        color = if (proof.cached) PgColors.TextSecondary else PgColors.SeekerMint,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = proof.endpoint,
+                                style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextSecondary),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (proof.fetchedAt.isNotBlank()) {
+                                Text(
+                                    text = "Fetched ${Formatters.formatShortTime(proof.fetchedAt)}",
+                                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                                )
+                            }
+                        }
+                        if (idx < proofs.lastIndex) {
+                            HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+                        }
+                    }
+                }
+            }
+
+            CoinGeckoAttributionBar()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WalletProfileSheet(
+    walletAddress: String,
+    profile: SeekerProfile?,
+    isLoading: Boolean,
+    onRefresh: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PgColors.Surface,
+        contentColor = PgColors.TextPrimary,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Seeker Wallet & SGT Shield", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Solana Mainnet · Mobile Wallet Adapter",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PgColors.TextSecondary,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", tint = PgColors.TextSecondary)
+                }
+            }
+
+            // Address Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PgColors.BgCanvas)
+                    .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
+                    .clickable { copyToClipboard(context, "Wallet address", walletAddress) }
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("CONNECTED PUBKEY", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = walletAddress,
+                        style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
+            }
+
+            // SGT Verification Block
+            val verifiedTier = profile?.takeUnless { it.isRpcVerificationUnavailable }?.tier
+            val isSgt = verifiedTier != null && verifiedTier != "UNVERIFIED" && profile?.isSeekerGenesisHolder == true
+            val tierColor = when (verifiedTier) {
+                "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
+                "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
+                else -> PgColors.WatchAmber
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PgColors.BgCanvas)
+                    .border(1.dp, tierColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            tint = tierColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = if (isSgt) "SEEKER PRIORITY SHIELD" else "SGT ON-CHAIN CHECK",
+                            style = MaterialTheme.typography.titleSmall.copy(color = tierColor, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                    StatusTag(
+                        label = when (verifiedTier) {
+                            "SEEKER_GENESIS_PRIORITY" -> "SGT VERIFIED"
+                            "SKR_HOLDER_PRIORITY" -> "SKR HOLDER"
+                            null, "UNVERIFIED" -> "UNVERIFIED"
+                            else -> "STANDARD"
+                        },
+                        color = tierColor,
+                    )
+                }
+                Text(
+                    text = when {
+                        profile == null -> if (isLoading) "Checking SGT on Solana Mainnet…" else "SGT verification unavailable"
+                        profile.isRpcVerificationUnavailable -> "RPC Degraded · Unverified"
+                        verifiedTier == "UNVERIFIED" -> "SGT verification unavailable"
+                        isSgt -> "Verified Seeker Genesis Token (Token-2022 Group) holder. Priority alert polling (${profile.priorityPollingSec}s) enabled."
+                        else -> "Verified on Solana Mainnet RPC: 0 Token-2022 SGT NFTs found in Group ${SolanaTxUtils.truncateAddress(profile.sgtGroupAddress, 6, 4)}. Standard guard (${profile.priorityPollingSec}s) active."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PgColors.TextSecondary,
+                )
+                Text(
+                    text = "SGT Group: ${profile?.sgtGroupAddress ?: PocketGuardConstants.SGT_GROUP_ADDRESS}",
+                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                )
+            }
+
+            // Balances Row
+            if (isLoading && profile == null) {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PgColors.SeekerMint, strokeWidth = 2.dp)
+                }
+            } else if (profile != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PgColors.BgCanvas)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    MetricCol("SOL", profile.solBalance?.let { String.format(Locale.US, "%.4f", it) } ?: "--")
+                    MetricCol("USDC", profile.usdcBalance?.let { String.format(Locale.US, "$%.2f", it) } ?: "--")
+                    MetricCol("SKR", profile.skrBalance?.let { String.format(Locale.US, "%.1f", it) } ?: "--", PgColors.SeekerMint)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, PgColors.Border),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Re-Verify RPC", color = PgColors.TextPrimary)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDisconnect()
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Disconnect", color = PgColors.CriticalRed)
+                }
+            }
+
+            CoinGeckoAttributionBar()
+        }
+    }
+}
+
+@Composable
+private fun MetricCol(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = PgColors.TextPrimary) {
+    Column {
+        Text(label, style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            value,
+            style = TabularNumberStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = valueColor),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThresholdConfigSheet(
+    tokenMint: String,
+    symbol: String,
+    currentLiquidityUsd: Double,
+    existingRule: GuardRule?,
+    isSaving: Boolean,
+    onSave: (minLiq: Double, maxDrop5m: Double, maxWhaleSell: Double, amountAtomic: String) -> Unit,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val defaultLiq = existingRule?.minLiquidityUsd ?: (currentLiquidityUsd * 0.70).coerceAtLeast(10_000.0)
+    var minLiqText by remember(tokenMint, existingRule) { mutableStateOf(defaultLiq.toLong().toString()) }
+    var maxDropText by remember(tokenMint, existingRule) { mutableStateOf((existingRule?.maxDrop5mPct ?: 8.0).toString()) }
+    var maxWhaleText by remember(tokenMint, existingRule) { mutableStateOf((existingRule?.maxWhaleSellUsd ?: 25_000.0).toLong().toString()) }
+    var amountAtomicText by remember(tokenMint, existingRule) { mutableStateOf(existingRule?.emergencyAmountAtomic ?: "100000000") }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PgColors.Surface,
+        contentColor = PgColors.TextPrimary,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Configure $symbol Drain Guard", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Current pool depth: ${Formatters.formatCompactUsd(currentLiquidityUsd)}",
+                        style = TabularNumberStyle.copy(fontSize = 12.sp, color = PgColors.TextSecondary),
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", tint = PgColors.TextSecondary)
+                }
+            }
+
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = PgColors.SeekerMint,
+                unfocusedBorderColor = PgColors.Border,
+                focusedContainerColor = PgColors.BgCanvas,
+                unfocusedContainerColor = PgColors.BgCanvas,
+                focusedTextColor = PgColors.TextPrimary,
+                unfocusedTextColor = PgColors.TextPrimary,
+            )
+
+            OutlinedTextField(
+                value = minLiqText,
+                onValueChange = { minLiqText = it.filter { c -> c.isDigit() || c == '.' } },
+                label = { Text("Min Pool Liquidity Floor (USD)", color = PgColors.TextSecondary) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                colors = fieldColors,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = maxDropText,
+                    onValueChange = { maxDropText = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Max 5m Drop (%)", color = PgColors.TextSecondary) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = fieldColors,
+                )
+                OutlinedTextField(
+                    value = maxWhaleText,
+                    onValueChange = { maxWhaleText = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Whale Sell Alert ($)", color = PgColors.TextSecondary) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = fieldColors,
+                )
+            }
+
+            OutlinedTextField(
+                value = amountAtomicText,
+                onValueChange = { amountAtomicText = it.filter { c -> c.isDigit() } },
+                label = { Text("Emergency Exit Amount (atomic units)", color = PgColors.TextSecondary) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = fieldColors,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (existingRule != null && onDelete != null) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        enabled = !isSaving,
+                        border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = PgColors.CriticalRed, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            minLiqText.toDoubleOrNull() ?: defaultLiq,
+                            maxDropText.toDoubleOrNull() ?: 8.0,
+                            maxWhaleText.toDoubleOrNull() ?: 25_000.0,
+                            amountAtomicText.ifBlank { "100000000" },
+                        )
+                    },
+                    enabled = !isSaving,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SeekerMint, contentColor = PgColors.BgCanvas),
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Activate Drain Guard", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class ExitSheetState(
+    val request: ExitRequest,
+    val isLoadingQuote: Boolean = true,
+    val quote: EmergencyQuote? = null,
+    val txResponse: EmergencyTxResponse? = null,
+    val proofs: List<ApiProof> = emptyList(),
+    val isSigning: Boolean = false,
+    val receipt: VerifiedExitReceipt? = null,
+    val error: String? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EmergencyExitSheet(
+    state: ExitSheetState,
+    walletAddress: String?,
+    onChangeSlippage: (Int) -> Unit,
+    onConnectWallet: () -> Unit,
+    onSignAndSendMainnet: () -> Unit,
+    onSafeSignExit: () -> Unit,
+    onOpenProofs: (List<ApiProof>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PgColors.Surface,
+        contentColor = PgColors.TextPrimary,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = PgColors.CriticalRed, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text("Emergency Exit to USDC", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "${state.request.symbol} → USDC · Jupiter + MWA",
+                            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextSecondary),
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", tint = PgColors.TextSecondary)
+                }
+            }
+
+            if (!state.request.alertTitle.isNullOrBlank()) {
+                Surface(
+                    color = PgColors.CriticalBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = state.request.alertTitle,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = PgColors.CriticalRed,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+            }
+
+            // Receipt View if signed!
+            val receipt = state.receipt
+            if (receipt != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.SafeBg)
+                        .border(1.dp, PgColors.SafeGreen.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = PgColors.SafeGreen, modifier = Modifier.size(22.dp))
+                        Column {
+                            Text(
+                                "Verified MWA Exit Receipt",
+                                style = MaterialTheme.typography.titleMedium.copy(color = PgColors.SafeGreen),
+                            )
+                            Text(
+                                text = if (receipt.broadcastToMainnet) {
+                                    "Broadcast to Solana Mainnet"
+                                } else {
+                                    "Signed via MWA · Not Broadcast (${receipt.executionMode})"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgColors.TextSecondary,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = PgColors.SafeGreen.copy(alpha = 0.2f))
+
+                    if (receipt.executionMode == "SOLANA_MEMO_PREVIEW_ONLY" ||
+                        receipt.executionMode == "SOLANA_MEMO_FALLBACK_SIGNED"
+                    ) {
+                        ReceiptRow("PREVIEW", "Solana Memo")
+                    } else {
+                        ReceiptRow("ROUTE", "${receipt.symbol} → USDC · ${String.format(Locale.US, "$%.4f", receipt.outAmountUsdc)} est.")
+                        ReceiptRow("SLIPPAGE", "${receipt.slippageBps} bps")
+                    }
+                    ReceiptRow("SIGNER", SolanaTxUtils.truncateAddress(receipt.signerPubkey, 6, 6))
+                    if (receipt.memoText.isNotBlank()) {
+                        ReceiptRow("MEMO", receipt.memoText)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PgColors.BgCanvas)
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(6.dp))
+                            .clickable { copyToClipboard(context, "MWA Signature", receipt.signatureBase58) }
+                            .padding(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("TX SIGNATURE (BASE58)", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.SeekerMint, modifier = Modifier.size(14.dp))
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = receipt.signatureBase58,
+                            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.SeekerMint),
+                        )
+                    }
+                }
+
+                CoinGeckoAttributionBar(
+                    proofCount = state.proofs.size,
+                    onOpenProofs = { onOpenProofs(state.proofs) },
+                )
+
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SurfaceElevated, contentColor = PgColors.TextPrimary),
+                ) {
+                    Text("Done")
+                }
+                return@Column
+            }
+
+            val tx = state.txResponse
+            val memoOnly = tx?.isMemoPreviewOnly == true
+            val canBroadcast = tx?.canSignAndSendSwap == true
+
+            // Quote Card
+            if (state.isLoadingQuote) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PgColors.BgCanvas)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PgColors.SeekerMint, strokeWidth = 2.dp)
+                        Text("Fetching live Jupiter quote & CoinGecko depth…", style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
+                    }
+                }
+            } else {
+                val q = state.quote ?: tx?.quoteSummary
+                if (q != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PgColors.BgCanvas)
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("ESTIMATED USDC OUT", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                            Text(
+                                text = if (memoOnly) "--" else String.format(Locale.US, "$%.4f USDC", q.outAmountUsdc),
+                                style = TabularNumberStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PgColors.SafeGreen),
+                            )
+                        }
+                        HorizontalDivider(color = PgColors.Divider)
+                        ReceiptRow("Jupiter Route", q.routeLabels.joinToString(" → ").ifBlank { "--" })
+                        ReceiptRow("Price Impact", if (memoOnly) "--" else Formatters.formatPct(q.priceImpactPct))
+                        if (q.coingeckoReferencePriceUsd > 0.0) {
+                            ReceiptRow("CoinGecko Ref Price", Formatters.formatPrice(q.coingeckoReferencePriceUsd))
+                        }
+                        if (q.coingeckoPoolLiquidityUsd > 0.0) {
+                            ReceiptRow("CoinGecko Pool Depth", Formatters.formatCompactUsd(q.coingeckoPoolLiquidityUsd))
+                        }
+                        ReceiptRow("Exit Amount (atomic)", q.inAmountAtomic)
+                    }
+                }
+            }
+
+            // Slippage selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Max Slippage", style = MaterialTheme.typography.labelLarge, color = PgColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(100, 150, 300).forEach { bps ->
+                        val selected = state.request.slippageBps == bps
+                        Surface(
+                            modifier = Modifier.clickable { onChangeSlippage(bps) },
+                            color = if (selected) PgColors.SeekerMintBg else PgColors.BgCanvas,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, if (selected) PgColors.SeekerMint else PgColors.Border),
+                        ) {
+                            Text(
+                                text = "${bps / 100.0}%",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MonoCodeStyle.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) PgColors.SeekerMint else PgColors.TextSecondary,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (walletAddress != null && tx != null && !canBroadcast) {
+                val warning = if (memoOnly) tx.fallbackReason ?: tx.simulationWarning else tx.simulationWarning
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PgColors.WatchBg)
+                        .border(1.dp, PgColors.WatchAmber.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = PgColors.WatchAmber, modifier = Modifier.size(18.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (memoOnly) "Sign-Only Memo Preview · Not Broadcast" else "Dry-Run Only · Not Broadcast",
+                            style = MaterialTheme.typography.labelLarge.copy(color = PgColors.WatchAmber),
+                        )
+                        warning?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
+                        }
+                        if (memoOnly && tx.memoFallbackTransactionBase64.isNullOrBlank()) {
+                            Text("Memo preview unavailable", style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            if (!state.error.isNullOrBlank()) {
+                Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PgColors.CriticalRed,
+                )
+            }
+
+            // Action buttons
+            if (walletAddress == null) {
+                Button(
+                    onClick = onConnectWallet,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SeekerMint, contentColor = PgColors.BgCanvas),
+                ) {
+                    Text("Connect Wallet via MWA", fontWeight = FontWeight.Bold)
+                }
+            } else if (tx != null) {
+                val canSign = !state.isLoadingQuote && !state.isSigning
+                if (canBroadcast) {
+                    Button(
+                        onClick = onSignAndSendMainnet,
+                        enabled = canSign,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PgColors.CriticalRed, contentColor = PgColors.TextPrimary),
+                    ) {
+                        if (state.isSigning) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.TextPrimary, strokeWidth = 2.dp)
+                        } else {
+                            Text("Sign & Send Swap (Mainnet)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onSafeSignExit,
+                        enabled = canSign,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, PgColors.Border),
+                    ) {
+                        Text("Sign Preview (Dry-Run)", color = PgColors.TextPrimary)
+                    }
+                } else {
+                    Button(
+                        onClick = onSafeSignExit,
+                        enabled = canSign && (!memoOnly || !tx.memoFallbackTransactionBase64.isNullOrBlank()),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PgColors.WatchAmber, contentColor = PgColors.BgCanvas),
+                    ) {
+                        if (state.isSigning) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                        } else {
+                            Text(if (memoOnly) "Sign Memo Preview" else "Sign Preview (Dry-Run)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            CoinGeckoAttributionBar(
+                proofCount = state.proofs.size,
+                onOpenProofs = { onOpenProofs(state.proofs) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiptRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextPrimary),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

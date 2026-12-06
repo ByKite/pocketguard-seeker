@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">PocketGuard</string>
+    <string name="widget_label">PocketGuard Shield</string>
+    <string name="widget_description">Live Solana pool shield status, SKR / SOL / JUP risk monitors, and CoinGecko data attribution.</string>
+</resources>

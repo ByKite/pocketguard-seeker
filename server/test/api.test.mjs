@@ -1,0 +1,624 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import test from 'node:test';
+import { PublicKey } from '@solana/web3.js';
+import { createApp } from '../server.mjs';
+import {
+  KNOWN_MINTS,
+  computeTokenRiskAudit,
+  detectSuspiciousSymbol,
+  normalizePoolRow,
+  resolveTargetTokenPriceUsd,
+  selectBestPoolForMint,
+} from '../lib/coingecko.mjs';
+import {
+  SGT_GROUP_ADDRESS,
+  TOKEN_2022_PROGRAM_ID,
+  buildEmergencyExitTransaction,
+  fetchSeekerWalletProfile,
+  isVerifiedSgtMintAccount,
+} from '../lib/solana.mjs';
+import {
+  deleteRule,
+  getAlerts,
+  getMonitorStats,
+  resetMonitorStateForTests,
+  runMonitorTick,
+  upsertRule,
+} from '../lib/monitor.mjs';
+import { resetAuthStateForTests } from '../lib/auth.mjs';
+
+const app = createApp();
+
+// Deterministic test mints (valid 32-byte Solana Base58 pubkeys)
+function makeMint(seed) {
+  const bytes = crypto.createHash('sha256').update(`mint:${seed}`).digest();
+  return new PublicKey(bytes).toBase58();
+}
+
+test('P1-1: Device auth enforces token isolation, blocks anonymous writes, and DELETE does not leak empty devices', async () => {
+  resetMonitorStateForTests();
+  resetAuthStateForTests();
+
+  const unauthRules = await app.request('/api/v1/guard/rules');
+  assert.equal(unauthRules.status, 401);
+
+  const unauthPost = await app.request('/api/v1/guard/rules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tokenMint: KNOWN_MINTS.SKR }),
+  });
+  assert.equal(unauthPost.status, 401);
+
+  const unauthDrill = await app.request('/api/v1/guard/test-drill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tokenMint: KNOWN_MINTS.SKR }),
+  });
+  assert.equal(unauthDrill.status, 401);
+
+  const tampered = await app.request('/api/v1/guard/rules', {
+    headers: { 'X-Device-Token': 'pgv1.pgd_0000000000000000.invalid' },
+  });
+  assert.equal(tampered.status, 401);
+
+  // Register two independent devices
+  const regA = await (await app.request('/api/v1/device/register', { method: 'POST' })).json();
+  const regB = await (await app.request('/api/v1/device/register', { method: 'POST' })).json();
+  assert.ok(regA.deviceToken && regB.deviceToken && regA.deviceId !== regB.deviceId);
+
+  // Deleting on non-existent device must not create an empty device entry
+  const delMissing = await app.request(`/api/v1/guard/rules/${KNOWN_MINTS.SKR}`, {
+    method: 'DELETE',
+    headers: { 'X-Device-Token': regA.deviceToken },
+  });
+  assert.equal(delMissing.status, 200);
+  assert.equal((await delMissing.json()).deleted, false);
+  assert.equal(getMonitorStats().activeDevices, 0);
+
+  // Device A creates a rule; Device B must not see or delete it
+  const createA = await app.request('/api/v1/guard/rules', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Device-Token': regA.deviceToken,
+    },
+    body: JSON.stringify({
+      tokenMint: KNOWN_MINTS.SKR,
+      symbol: 'SKR',
+      minLiquidityUsd: 100_000,
+      maxDrop5mPct: 6,
+      maxWhaleSellUsd: 5_000,
+    }),
+  });
+  assert.equal(createA.status, 201);
+  assert.equal(getMonitorStats().activeDevices, 1);
+
+  const listB = await (
+    await app.request('/api/v1/guard/rules', { headers: { 'X-Device-Token': regB.deviceToken } })
+  ).json();
+  assert.equal(listB.rules.length, 0);
+
+  const delByB = await (
+    await app.request(`/api/v1/guard/rules/${KNOWN_MINTS.SKR}`, {
+      method: 'DELETE',
+      headers: { 'X-Device-Token': regB.deviceToken },
+    })
+  ).json();
+  assert.equal(delByB.deleted, false);
+  assert.equal(getMonitorStats().activeDevices, 1);
+
+  // Device A deletes its own rule; activeDevices drops back to 0
+  const delByA = await (
+    await app.request(`/api/v1/guard/rules/${KNOWN_MINTS.SKR}`, {
+      method: 'DELETE',
+      headers: { 'X-Device-Token': regA.deviceToken },
+    })
+  ).json();
+  assert.equal(delByA.deleted, true);
+  assert.equal(getMonitorStats().activeDevices, 0);
+});
+
+test('P1-1b: Wallet Ed25519 challenge-response binds ownership to authenticated device', async () => {
+  resetAuthStateForTests();
+  const reg = await (await app.request('/api/v1/device/register', { method: 'POST' })).json();
+
+  // Generate an Ed25519 keypair and derive its Solana Base58 pubkey
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ format: 'der', type: 'spki' });
+  const rawPub32 = spki.subarray(spki.length - 32);
+  const solPubkey = new PublicKey(rawPub32).toBase58();
+
+  const chRes = await app.request('/api/v1/wallet/challenge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Device-Token': reg.deviceToken },
+    body: JSON.stringify({ pubkey: solPubkey }),
+  });
+  assert.equal(chRes.status, 201);
+  const ch = await chRes.json();
+
+  const sig = crypto.sign(null, Buffer.from(ch.message, 'utf8'), privateKey).toString('base64');
+  const verRes = await app.request('/api/v1/wallet/verify-ownership', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Device-Token': reg.deviceToken },
+    body: JSON.stringify({ challengeId: ch.challengeId, signatureBase64: sig }),
+  });
+  assert.equal(verRes.status, 200);
+  const verBody = await verRes.json();
+  assert.equal(verBody.verifiedWallet.pubkey, solPubkey);
+});
+
+test('P1-2: Solana wallet profile uses getTokenAccountsByOwner, distinguishes RPC failures, rejects spoofed groupMemberPointer, and scans >12 SGT candidates', async () => {
+  const wallet = makeMint('wallet-sgt-test');
+  const fakeCandidates = Array.from({ length: 14 }, (_, i) => makeMint(`cand-${i}`));
+  const realSgtMint = makeMint('real-sgt-15');
+  const allCandidates = [...fakeCandidates, realSgtMint];
+
+  const seenMethods = [];
+  const mockRpc = async (method, params) => {
+    seenMethods.push(method);
+    if (method === 'getBalance') {
+      return { result: { value: 2_500_000_000 } };
+    }
+    if (method === 'getTokenAccountsByOwner' && params[1].programId !== TOKEN_2022_PROGRAM_ID) {
+      return {
+        result: {
+          value: [
+            {
+              account: {
+                data: {
+                  parsed: {
+                    info: {
+                      mint: KNOWN_MINTS.USDC,
+                      tokenAmount: { uiAmount: 123.45, decimals: 6, amount: '123450000' },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      };
+    }
+    if (method === 'getTokenAccountsByOwner' && params[1].programId === TOKEN_2022_PROGRAM_ID) {
+      return {
+        result: {
+          value: [
+            {
+              account: {
+                data: {
+                  parsed: {
+                    info: {
+                      mint: KNOWN_MINTS.SKR,
+                      tokenAmount: { uiAmount: 500, decimals: 6, amount: '500000000' },
+                    },
+                  },
+                },
+              },
+            },
+            ...allCandidates.map((m) => ({
+              account: {
+                data: {
+                  parsed: {
+                    info: {
+                      mint: m,
+                      tokenAmount: { uiAmount: 1, decimals: 0, amount: '1' },
+                    },
+                  },
+                },
+              },
+            })),
+          ],
+        },
+      };
+    }
+    if (method === 'getMultipleAccounts') {
+      const batch = params[0];
+      return {
+        result: {
+          value: batch.map((m) => {
+            if (m === fakeCandidates[0]) {
+              // Spoofed groupMemberPointer alone MUST NOT pass
+              return {
+                owner: TOKEN_2022_PROGRAM_ID,
+                data: {
+                  parsed: {
+                    type: 'mint',
+                    info: {
+                      extensions: [
+                        { extension: 'groupMemberPointer', state: { memberAddress: SGT_GROUP_ADDRESS } },
+                      ],
+                    },
+                  },
+                },
+              };
+            }
+            if (m === realSgtMint) {
+              return {
+                owner: TOKEN_2022_PROGRAM_ID,
+                data: {
+                  parsed: {
+                    type: 'mint',
+                    info: {
+                      extensions: [
+                        {
+                          extension: 'tokenGroupMember',
+                          state: { group: SGT_GROUP_ADDRESS, mint: realSgtMint },
+                        },
+                      ],
+                    },
+                  },
+                },
+              };
+            }
+            return { owner: TOKEN_2022_PROGRAM_ID, data: { parsed: { type: 'mint', info: { extensions: [] } } } };
+          }),
+        },
+      };
+    }
+    throw new Error(`Unexpected RPC method: ${method}`);
+  };
+
+  const profile = await fetchSeekerWalletProfile(wallet, { rpcFn: mockRpc });
+  assert.ok(seenMethods.includes('getTokenAccountsByOwner'));
+  assert.ok(!seenMethods.includes('getParsedTokenAccountsByOwner'));
+  assert.equal(profile.rpcStatus, 'LIVE');
+  assert.equal(profile.solBalance, 2.5);
+  assert.equal(profile.usdcBalance, 123.45);
+  assert.equal(profile.skrBalance, 500);
+  assert.equal(profile.isSeekerGenesisHolder, true);
+  assert.equal(profile.sgtMint, realSgtMint);
+  assert.equal(profile.sgtCandidatesChecked, 15);
+  assert.equal(profile.tier, 'SEEKER_GENESIS_PRIORITY');
+
+  // Verify spoofed groupMemberPointer helper returns false
+  assert.equal(
+    isVerifiedSgtMintAccount(
+      {
+        owner: TOKEN_2022_PROGRAM_ID,
+        data: {
+          parsed: {
+            type: 'mint',
+            info: {
+              extensions: [{ extension: 'groupMemberPointer', state: { memberAddress: SGT_GROUP_ADDRESS } }],
+            },
+          },
+        },
+      },
+      fakeCandidates[0],
+    ),
+    false,
+  );
+
+  // Partial RPC failure must return DEGRADED and null unverified balances (not fake 0 / LIVE)
+  const degradedProfile = await fetchSeekerWalletProfile(wallet, {
+    rpcFn: async (method) => {
+      if (method === 'getBalance') return { result: { value: 1_000_000_000 } };
+      throw new Error('RPC rate limit');
+    },
+  });
+  assert.equal(degradedProfile.rpcStatus, 'DEGRADED');
+  assert.equal(degradedProfile.solBalance, 1);
+  assert.equal(degradedProfile.usdcBalance, null);
+  assert.equal(degradedProfile.skrBalance, null);
+  assert.equal(degradedProfile.isSeekerGenesisHolder, null);
+  assert.equal(degradedProfile.tier, 'UNVERIFIED');
+});
+
+test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on target token sells', async () => {
+  resetMonitorStateForTests();
+  const deviceId = 'pgd_1111222233334444';
+  const mints = Array.from({ length: 16 }, (_, i) => makeMint(`rot-${i}`));
+
+  for (let i = 0; i < mints.length; i += 1) {
+    // Device cap is 15 rules per device, so spread across two devices
+    const targetDev = i < 10 ? deviceId : 'pgd_5555666677778888';
+    upsertRule(targetDev, {
+      tokenMint: mints[i],
+      symbol: `TK${i}`,
+      minLiquidityUsd: 1_000,
+      maxDrop5mPct: 20,
+      maxWhaleSellUsd: 5_000,
+    });
+  }
+
+  const whaleMint = mints[14];
+  const checkedAll = new Set();
+
+  const mockFetchPools = async (mint) => ({
+    data: {
+      data: [
+        {
+          attributes: {
+            address: `pool_${mint.slice(0, 8)}`,
+            name: mint === whaleMint ? 'SOL / WHALETK' : 'TK / USDC',
+            // Put whaleMint on quote side to test quote-side sell detection too!
+            base_token_price_usd: mint === whaleMint ? '150' : '1.0',
+            quote_token_price_usd: mint === whaleMint ? '0.02' : '1.0',
+            reserve_in_usd: '500000',
+            price_change_percentage: { m5: '0', h1: '0', h24: '0' },
+          },
+          relationships: {
+            base_token: { data: { id: `solana_${mint === whaleMint ? KNOWN_MINTS.SOL : mint}` } },
+            quote_token: { data: { id: `solana_${mint === whaleMint ? whaleMint : KNOWN_MINTS.USDC}` } },
+          },
+        },
+      ],
+    },
+  });
+
+  const mockFetchTrades = async (poolAddr) => {
+    if (poolAddr === `pool_${whaleMint.slice(0, 8)}`) {
+      return {
+        data: {
+          data: [
+            {
+              attributes: {
+                // Buying base (SOL) in SOL/WHALETK pool means SELLING quote (WHALETK)
+                kind: 'buy',
+                volume_in_usd: '12500',
+                tx_hash: 'tx_whale_sell_001',
+                tx_from_address: 'WhaleWallet111',
+                block_timestamp: new Date().toISOString(),
+              },
+            },
+          ],
+        },
+      };
+    }
+    return { data: { data: [] } };
+  };
+
+  const tick1 = await runMonitorTick({
+    batchSize: 12,
+    fetchPoolsFn: mockFetchPools,
+    fetchTradesFn: mockFetchTrades,
+    cooldownMs: 0,
+  });
+  for (const m of tick1.checkedMints) checkedAll.add(m);
+  assert.equal(tick1.checkedMints.length, 12);
+
+  const tick2 = await runMonitorTick({
+    batchSize: 12,
+    fetchPoolsFn: mockFetchPools,
+    fetchTradesFn: mockFetchTrades,
+    cooldownMs: 0,
+  });
+  for (const m of tick2.checkedMints) checkedAll.add(m);
+  assert.equal(checkedAll.size, 16, 'All 16 unique mints must be covered across rotating batches');
+
+  const whaleAlerts = getAlerts('pgd_5555666677778888').filter((a) => a.type === 'WHALE_SELL_BREACH');
+  assert.equal(whaleAlerts.length, 1);
+  assert.equal(whaleAlerts[0].tokenMint, whaleMint);
+  assert.equal(whaleAlerts[0].metrics.whaleSellUsd, 12500);
+
+  // Next tick with the same tx_hash must not re-fire duplicate whale alert
+  const tick3 = await runMonitorTick({
+    batchSize: 16,
+    fetchPoolsFn: mockFetchPools,
+    fetchTradesFn: mockFetchTrades,
+    cooldownMs: 0,
+  });
+  assert.equal(tick3.emittedAlerts.length, 0);
+
+  // Deleting non-existent mint on non-existent device returns false cleanly
+  assert.equal(deleteRule('pgd_9999999999999999', KNOWN_MINTS.SKR), false);
+});
+
+test('P1-4: Jupiter quote or /swap failure still builds sign-only Memo preview with explicit non-broadcast contract', async () => {
+  const fakeMemo = async ({ memoText }) => ({
+    serializedBase64: Buffer.from('unsigned-memo-tx').toString('base64'),
+    recentBlockhash: '11111111111111111111111111111111',
+    lastValidBlockHeight: 999,
+    memoText,
+  });
+
+  // Case A: Jupiter Quote fails/times out
+  const resQuoteFail = await buildEmergencyExitTransaction(
+    {
+      inputMint: KNOWN_MINTS.SKR,
+      outputMint: KNOWN_MINTS.USDC,
+      amountAtomic: '100000000',
+      userPublicKey: '11111111111111111111111111111111',
+      symbol: 'SKR',
+      cgPriceUsd: 0.0077,
+    },
+    {
+      quoteFn: async () => {
+        throw new Error('Jupiter Quote HTTP 400: No route found');
+      },
+      memoBuilderFn: fakeMemo,
+    },
+  );
+  assert.equal(resQuoteFail.txMode, 'SOLANA_MEMO_PREVIEW_ONLY');
+  assert.equal(resQuoteFail.canBroadcastSwap, false);
+  assert.equal(resQuoteFail.recommendedSignAction, 'SIGN_MEMO_PREVIEW_ONLY');
+  assert.equal(resQuoteFail.swapTransactionBase64, null);
+  assert.ok(resQuoteFail.memoFallbackTransactionBase64);
+  assert.ok(resQuoteFail.simulationWarning && resQuoteFail.simulationWarning.includes('No route found'));
+  assert.ok(resQuoteFail.fallbackReason.includes('No route found'));
+
+  // Case B: Jupiter Quote succeeds, /swap fails
+  const resSwapFail = await buildEmergencyExitTransaction(
+    {
+      inputMint: KNOWN_MINTS.SOL,
+      outputMint: KNOWN_MINTS.USDC,
+      amountAtomic: '100000000',
+      userPublicKey: '11111111111111111111111111111111',
+      symbol: 'SOL',
+      cgPriceUsd: 60,
+    },
+    {
+      quoteFn: async () => ({
+        quote: { inAmount: '100000000', outAmount: '6000000', priceImpactPct: '0.001', routePlan: [] },
+        proof: { provider: 'Jupiter', status: 200 },
+      }),
+      swapFetchFn: async () => {
+        throw new Error('Jupiter /swap HTTP 503');
+      },
+      memoBuilderFn: fakeMemo,
+    },
+  );
+  assert.equal(resSwapFail.txMode, 'SOLANA_MEMO_PREVIEW_ONLY');
+  assert.equal(resSwapFail.canBroadcastSwap, false);
+  assert.equal(resSwapFail.swapTransactionBase64, null);
+  assert.ok(resSwapFail.memoFallbackTransactionBase64);
+  assert.ok(resSwapFail.simulationWarning && resSwapFail.simulationWarning.includes('503'));
+});
+
+test('P1-5 & P1-6: Quote-side pricing is exact, missing data never yields SAFE, and homoglyph spoof symbols trigger CRITICAL', () => {
+  const targetMint = makeMint('quote-side-token');
+  const quoteSidePool = {
+    attributes: {
+      address: 'PoolQuoteSide111',
+      name: 'SOL / TARGET',
+      base_token_price_usd: '148.50',
+      quote_token_price_usd: '0.00825',
+      reserve_in_usd: '450000',
+      volume_usd: { h1: '10000', h24: '200000' },
+      price_change_percentage: { m5: '-3.0', h1: '-9.0', h24: '5.0' },
+      transactions: { h1: { buys: 80, sells: 20 } },
+    },
+    relationships: {
+      base_token: { data: { id: `solana_${KNOWN_MINTS.SOL}` } },
+      quote_token: { data: { id: `solana_${targetMint}` } },
+      dex: { data: { id: 'raydium' } },
+    },
+  };
+
+  const resolved = resolveTargetTokenPriceUsd(quoteSidePool, targetMint);
+  assert.equal(resolved.tokenSide, 'quote');
+  assert.equal(resolved.priceUsd, 0.00825);
+
+  const row = normalizePoolRow(quoteSidePool, { mint: targetMint });
+  assert.equal(row.priceUsd, 0.00825);
+  assert.equal(row.symbol, 'TARGET');
+  assert.equal(row.tokenSide, 'quote');
+  assert.equal(row.change1hPct, null);
+  // Buying base (80) = selling quote (80) -> 80% sell ratio for targetMint
+  assert.equal(row.sellRatio1h, 0.8);
+
+  // Best pool selector prefers base-side pool over quote-side pool
+  const baseSidePool = {
+    attributes: {
+      address: 'PoolBaseSide111',
+      name: 'TARGET / USDC',
+      base_token_price_usd: '0.0083',
+      quote_token_price_usd: '1.0',
+      reserve_in_usd: '200000',
+    },
+    relationships: {
+      base_token: { data: { id: `solana_${targetMint}` } },
+      quote_token: { data: { id: `solana_${KNOWN_MINTS.USDC}` } },
+    },
+  };
+  const chosen = selectBestPoolForMint({ data: [quoteSidePool, baseSidePool] }, targetMint);
+  assert.equal(chosen.attributes.address, 'PoolBaseSide111');
+
+  // Missing trades, holders, and authorities must NOT return SAFE or Balanced trade flow
+  const partialAudit = computeTokenRiskAudit({
+    mint: targetMint,
+    tokenInfo: { data: { attributes: { symbol: 'TARGET', name: 'Target Token' } } },
+    pools: { data: [baseSidePool] },
+    topHolders: null,
+    trades: null,
+    rpcMintInfo: null,
+  });
+  assert.equal(partialAudit.dataStatus, 'DEGRADED');
+  assert.notEqual(partialAudit.riskGrade, 'SAFE');
+  assert.equal(partialAudit.riskGrade, 'DEGRADED');
+  assert.ok(partialAudit.missingDataSources.includes('trades'));
+  assert.ok(partialAudit.missingDataSources.includes('holders'));
+  assert.ok(partialAudit.missingDataSources.includes('authorities'));
+  assert.ok(!partialAudit.findings.some((f) => f.code === 'SELL_PRESSURE_BALANCED'));
+  assert.ok(partialAudit.findings.some((f) => f.code === 'TRADES_UNAVAILABLE'));
+
+  // Homoglyph impersonation symbol check (e.g. Armenian/Cyrillic/Cherokee lookalike USDT)
+  assert.equal(detectSuspiciousSymbol('ՍЅᎠТ', 'ՍЅᎠТ / ՍЅᎠТ').suspicious, true);
+  const spoofAudit = computeTokenRiskAudit({
+    mint: makeMint('spoof-usdt'),
+    tokenInfo: { data: { attributes: { symbol: 'ՍЅᎠТ', name: 'Fake Tether' } } },
+    pools: { data: [baseSidePool] },
+    topHolders: null,
+    trades: null,
+    rpcMintInfo: null,
+  });
+  assert.equal(spoofAudit.riskGrade, 'CRITICAL');
+  assert.ok(spoofAudit.findings.some((f) => f.code === 'HOMOGLYPH_IMPERSONATION'));
+});
+
+test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/SKR/audit, /widget/summary, /wallet/seeker-profile, /guard, /swap', async () => {
+  const fav = await app.request('/favicon.ico');
+  assert.equal(fav.status, 200);
+
+  const healthRes = await app.request('/api/health');
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.ok, true);
+  assert.equal(health.attribution, 'Data by CoinGecko API');
+  assert.equal(health.coingecko.configured, true);
+  assert.ok(!JSON.stringify(health).includes('CG-'), 'API key must never appear in health response');
+
+  const wlRes = await app.request('/api/v1/watchlist/featured');
+  assert.equal(wlRes.status, 200);
+  const wl = await wlRes.json();
+  assert.ok(Array.isArray(wl.items) && wl.items.length >= 4);
+  assert.equal(wl.items[0].tokenMint, KNOWN_MINTS.SKR);
+  for (const item of wl.items) {
+    assert.ok(item.liquidityUsd > 0, `Featured item ${item.symbol} must have positive liquidity`);
+    assert.equal(detectSuspiciousSymbol(item.symbol, item.pairLabel).suspicious, false);
+  }
+
+  const auditRes = await app.request(`/api/v1/token/${KNOWN_MINTS.SKR}/audit`);
+  assert.equal(auditRes.status, 200);
+  const auditBody = await auditRes.json();
+  assert.equal(auditBody.audit.symbol, 'SKR');
+  assert.ok(auditBody.audit.priceUsd > 0);
+  assert.ok(auditBody.audit.liquidityUsd > 0);
+  assert.ok(auditBody.audit.holders.topHolders.length > 0);
+  assert.ok(auditBody.audit.authorities && typeof auditBody.audit.authorities.isFreezeRevoked === 'boolean');
+
+  const widgetRes = await app.request('/api/v1/widget/summary');
+  assert.equal(widgetRes.status, 200);
+  const widget = await widgetRes.json();
+  assert.equal(widget.deviceBound, false);
+  assert.equal(widget.activeAlertCount, 0);
+  assert.ok(widget.tokens.length >= 2);
+  assert.equal(widget.attribution, 'Data by CoinGecko API');
+
+  // Authenticated drill + widget bound check
+  const reg = await (await app.request('/api/v1/device/register', { method: 'POST' })).json();
+  const drillRes = await app.request('/api/v1/guard/test-drill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Device-Token': reg.deviceToken },
+    body: JSON.stringify({ tokenMint: KNOWN_MINTS.SKR, symbol: 'SKR', amountAtomic: '100000000' }),
+  });
+  assert.equal(drillRes.status, 201);
+  const drillBody = await drillRes.json();
+  assert.equal(drillBody.alert.isTestDrill, true);
+
+  const boundWidget = await (
+    await app.request('/api/v1/widget/summary', { headers: { 'X-Device-Token': reg.deviceToken } })
+  ).json();
+  assert.equal(boundWidget.deviceBound, true);
+  assert.equal(boundWidget.activeAlertCount, 1);
+  assert.equal(boundWidget.shieldStatus, 'ALERT_ACTIVE');
+
+  // Live swap builder
+  const txRes = await app.request('/api/v1/swap/emergency-exit/tx', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      inputMint: KNOWN_MINTS.SOL,
+      outputMint: KNOWN_MINTS.USDC,
+      amountAtomic: '100000000',
+      slippageBps: 150,
+      userPublicKey: '11111111111111111111111111111111',
+      symbol: 'SOL',
+    }),
+  });
+  assert.equal(txRes.status, 200);
+  const txBody = await txRes.json();
+  assert.ok(txBody.swapTransactionBase64 || txBody.memoFallbackTransactionBase64);
+  assert.ok(['JUPITER_VERSIONED_SWAP', 'SOLANA_MEMO_PREVIEW_ONLY'].includes(txBody.txMode));
+});

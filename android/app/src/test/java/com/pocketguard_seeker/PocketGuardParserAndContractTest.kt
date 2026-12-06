@@ -1,0 +1,177 @@
+package com.pocketguard_seeker
+
+import com.pocketguard_seeker.data.PocketGuardJsonParser
+import com.pocketguard_seeker.data.RiskGrade
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PocketGuardParserAndContractTest {
+    @Test
+    fun noRouteUsesMemoPreviewAndPreservesJsonNull() {
+        val tx = PocketGuardJsonParser.parseEmergencyTx(JSONObject("""
+            {
+              "txMode": "SOLANA_MEMO_PREVIEW_ONLY",
+              "canBroadcastSwap": false,
+              "recommendedSignAction": "SIGN_MEMO_PREVIEW_ONLY",
+              "fallbackReason": "No Jupiter route",
+              "swapTransactionBase64": null,
+              "memoFallbackTransactionBase64": "AQID",
+              "simulationWarning": null
+            }
+        """.trimIndent()))
+
+        assertEquals("SOLANA_MEMO_PREVIEW_ONLY", tx.txMode)
+        assertEquals("SIGN_MEMO_PREVIEW_ONLY", tx.recommendedSignAction)
+        assertEquals("No Jupiter route", tx.fallbackReason)
+        assertNull(tx.swapTransactionBase64)
+        assertNull(tx.simulationWarning)
+        assertEquals("AQID", tx.memoFallbackTransactionBase64)
+        assertFalse(tx.canBroadcastSwap)
+        assertFalse(tx.canSignAndSendSwap)
+        assertTrue(tx.isMemoPreviewOnly)
+    }
+
+    @Test
+    fun missingSignActionDefaultsConservatively() {
+        val root = JSONObject("""{"swapTransactionBase64":"AQID","memoFallbackTransactionBase64":null}""")
+
+        val dryRun = PocketGuardJsonParser.parseEmergencyTx(root)
+        assertEquals("SIGN_SWAP_DRY_RUN", dryRun.recommendedSignAction)
+        assertFalse(dryRun.canBroadcastSwap)
+        assertFalse(dryRun.canSignAndSendSwap)
+        assertFalse(dryRun.isMemoPreviewOnly)
+        assertNull(dryRun.memoFallbackTransactionBase64)
+
+        root.put("canBroadcastSwap", true)
+        val broadcast = PocketGuardJsonParser.parseEmergencyTx(root)
+        assertEquals("SIGN_AND_SEND_SWAP", broadcast.recommendedSignAction)
+        assertTrue(broadcast.canSignAndSendSwap)
+
+        root.put("swapTransactionBase64", "null")
+        val missingSwap = PocketGuardJsonParser.parseEmergencyTx(root)
+        assertEquals("SIGN_MEMO_PREVIEW_ONLY", missingSwap.recommendedSignAction)
+        assertNull(missingSwap.swapTransactionBase64)
+        assertFalse(missingSwap.canSignAndSendSwap)
+    }
+
+    @Test
+    fun explicitPreviewModeCannotBroadcastEvenWithSwapBytes() {
+        val root = JSONObject("""
+            {
+              "canBroadcastSwap": true,
+              "recommendedSignAction": "SIGN_SWAP_DRY_RUN",
+              "swapTransactionBase64": "AQID"
+            }
+        """.trimIndent())
+
+        val dryRun = PocketGuardJsonParser.parseEmergencyTx(root)
+        assertFalse(dryRun.canSignAndSendSwap)
+        assertFalse(dryRun.isMemoPreviewOnly)
+
+        root.put("recommendedSignAction", "SIGN_MEMO_PREVIEW_ONLY")
+        val memoPreview = PocketGuardJsonParser.parseEmergencyTx(root)
+        assertFalse(memoPreview.canSignAndSendSwap)
+        assertTrue(memoPreview.isMemoPreviewOnly)
+    }
+
+    @Test
+    fun degradedProfileKeepsUnknownBalancesAndOwnershipNullable() {
+        val profile = PocketGuardJsonParser.parseSeekerProfile(JSONObject("""
+            {
+              "profile": {
+                "rpcStatus": "DEGRADED",
+                "tier": "UNVERIFIED",
+                "solBalance": null,
+                "usdcBalance": null,
+                "skrBalance": null,
+                "skrPriceUsd": null,
+                "skrValueUsd": null,
+                "isSeekerGenesisHolder": null,
+                "sgtMint": null
+              }
+            }
+        """.trimIndent())).profile
+
+        assertEquals("DEGRADED", profile.rpcStatus)
+        assertEquals("UNVERIFIED", profile.tier)
+        assertNull(profile.solBalance)
+        assertNull(profile.usdcBalance)
+        assertNull(profile.skrBalance)
+        assertNull(profile.skrPriceUsd)
+        assertNull(profile.skrValueUsd)
+        assertNull(profile.isSeekerGenesisHolder)
+        assertNull(profile.sgtMint)
+        assertTrue(profile.isRpcVerificationUnavailable)
+    }
+
+    @Test
+    fun profilePreservesExplicitZeroAndFalse() {
+        val profile = PocketGuardJsonParser.parseSeekerProfile(JSONObject("""
+            {
+              "profile": {
+                "rpcStatus": "LIVE",
+                "solBalance": 0,
+                "isSeekerGenesisHolder": false,
+                "ownershipVerified": true,
+                "entitlementStatus": "VERIFIED"
+              }
+            }
+        """.trimIndent())).profile
+
+        assertEquals(0.0, profile.solBalance!!, 0.0)
+        assertEquals(false, profile.isSeekerGenesisHolder)
+        assertTrue(profile.ownershipVerified)
+        assertEquals("VERIFIED", profile.entitlementStatus)
+        assertFalse(profile.isRpcVerificationUnavailable)
+    }
+
+    @Test
+    fun riskGradesPreserveKnownStatusesAndDefaultToUnknown() {
+        for (grade in RiskGrade.entries) {
+            assertEquals(grade, RiskGrade.parse(grade.name))
+        }
+        assertEquals(RiskGrade.UNKNOWN, RiskGrade.parse(null))
+        assertEquals(RiskGrade.UNKNOWN, RiskGrade.parse("FUTURE_STATUS"))
+    }
+
+    @Test
+    fun widgetPreservesDegradedAndUnknownStatus() {
+        val root = JSONObject("""
+            {
+              "shieldStatus": "DEGRADED",
+              "dataStatus": "DEGRADED",
+              "deviceBound": true,
+              "latestAlertTitle": null,
+              "tokens": [{"riskGrade":"DEGRADED"}, {"riskGrade":"UNKNOWN"}]
+            }
+        """.trimIndent())
+
+        val degraded = PocketGuardJsonParser.parseWidgetSummary(root)
+        assertEquals(RiskGrade.DEGRADED, degraded.shieldStatus)
+        assertEquals("DEGRADED", degraded.dataStatus)
+        assertTrue(degraded.deviceBound)
+        assertNull(degraded.latestAlertTitle)
+        assertEquals(listOf(RiskGrade.DEGRADED, RiskGrade.UNKNOWN), degraded.tokens.map { it.riskGrade })
+
+        root.put("shieldStatus", "UNKNOWN")
+        root.put("dataStatus", "UNAVAILABLE")
+        root.put("deviceBound", false)
+        val unavailable = PocketGuardJsonParser.parseWidgetSummary(root)
+        assertEquals(RiskGrade.UNKNOWN, unavailable.shieldStatus)
+        assertEquals("UNAVAILABLE", unavailable.dataStatus)
+        assertFalse(unavailable.deviceBound)
+    }
+
+    @Test
+    fun missingWidgetShieldStatusIsNotSafe() {
+        val summary = PocketGuardJsonParser.parseWidgetSummary(JSONObject())
+
+        assertEquals(RiskGrade.UNKNOWN, summary.shieldStatus)
+        assertEquals("LIVE", summary.dataStatus)
+        assertFalse(summary.deviceBound)
+    }
+}

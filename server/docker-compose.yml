@@ -1,0 +1,19 @@
+services:
+  pocketguard-server:
+    build: .
+    container_name: pocketguard-seeker-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PORT=8441
+      - HOST=0.0.0.0
+      - PUBLIC_BASE_URL=https://pocketguard.thecode.blog
+    ports:
+      - "127.0.0.1:8441:8441"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8441/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

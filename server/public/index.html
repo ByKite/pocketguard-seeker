@@ -1,0 +1,1001 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PocketGuard · Seeker Mobile Risk Gateway</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b0f;
+      --surface: #0f141c;
+      --surface-hover: #151c27;
+      --border: #1e2736;
+      --border-strong: #2d3a4f;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --accent-dim: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      max-width: 100%;
+      overflow-x: clip;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .brand svg {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 160ms var(--ease-out);
+    }
+
+    .nav-links a:focus-visible,
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    @media (hover: hover) {
+      .nav-links a:hover {
+        color: var(--text);
+      }
+      tbody tr.clickable:hover {
+        background: var(--surface-hover);
+      }
+      .btn-primary:hover {
+        background: #0ea572;
+      }
+    }
+
+    .status-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+    }
+
+    .stage-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+      gap: 28px;
+      align-items: stretch;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 3vw, 36px);
+      font-weight: 680;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+      color: var(--text);
+    }
+
+    .lead-copy {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 15px;
+      max-width: 54ch;
+    }
+
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+
+    .metric-item {
+      padding: 14px 14px 14px 0;
+    }
+
+    .metric-item + .metric-item {
+      padding-left: 14px;
+      border-left: 1px solid var(--border);
+    }
+
+    .metric-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .probe-form {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    .probe-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 40px;
+      padding: 0 12px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    .probe-input::placeholder {
+      color: var(--muted);
+    }
+
+    .btn-primary {
+      height: 40px;
+      padding: 0 16px;
+      background: var(--accent);
+      color: #04130d;
+      border: 0;
+      border-radius: 4px;
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.98);
+    }
+
+    .probe-result {
+      margin-top: 12px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border-left: 2px solid var(--accent);
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      min-height: 44px;
+      overflow-wrap: anywhere;
+    }
+
+    .chart-stage {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 16px 18px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+
+    .chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chart-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .chart-meta {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chart-svg-wrap {
+      width: 100%;
+      overflow: hidden;
+    }
+
+    #depthChart {
+      display: block;
+      width: 100%;
+      height: 230px;
+    }
+
+    .chart-legend {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+
+    .legend-keys {
+      display: inline-flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin: 30px 0 12px;
+      flex-wrap: wrap;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .section-note {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .table-wrap {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      min-width: 640px;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 13px;
+      background: #0c1017;
+    }
+
+    tbody tr.clickable {
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out);
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    .safe {
+      color: var(--accent);
+    }
+
+    .watch {
+      color: var(--warn);
+    }
+
+    .critical {
+      color: var(--danger);
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .endpoint-table {
+      min-width: 560px;
+    }
+
+    .endpoint-table td:last-child {
+      white-space: normal;
+      min-width: 260px;
+    }
+
+    footer {
+      margin-top: 40px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    @media (max-width: 900px) {
+      .stage-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .topbar-inner {
+        padding: 12px 16px;
+      }
+      .wrap {
+        padding: 20px 16px 48px;
+      }
+      .metrics-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .metric-item:nth-child(3) {
+        grid-column: 1 / -1;
+        padding-left: 0;
+        border-left: 0;
+        border-top: 1px solid var(--border);
+      }
+      .probe-form {
+        flex-direction: column;
+      }
+      .btn-primary {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.5L20 6v6c0 4.9-3.3 8.7-8 9.8-4.7-1.1-8-4.9-8-9.8V6l8-3.5z" stroke="#10b981" stroke-width="1.8" />
+          <path d="M9 12.2l2.1 2.1 4.1-4.5" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>PocketGuard</span>
+      </a>
+      <nav class="nav-links" aria-label="Gateway navigation">
+        <a href="#feed">Guard Feed</a>
+        <a href="#endpoints">API Contract</a>
+        <a href="/api/v1/openapi.json">OpenAPI</a>
+        <a href="/api/health">Health</a>
+        <span class="status-inline" id="statusInline">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">Checking proxy</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="stage-grid" aria-label="Live gateway overview">
+      <div>
+        <h1>Seeker Mobile Risk Gateway</h1>
+        <p class="lead-copy">
+          Server-side CoinGecko Analyst proxy, Solana Token-2022 SGT and authority verifier, and Jupiter unsigned emergency-exit transaction builder powering the native Kotlin Android app. Zero API keys ship inside the APK.
+        </p>
+
+        <div class="metrics-strip">
+          <div class="metric-item">
+            <div class="metric-label">SKR Price</div>
+            <div class="metric-value" id="skrPrice">--</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-label">SKR Pool Depth</div>
+            <div class="metric-value" id="skrLiq">--</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-label">Active Pools</div>
+            <div class="metric-value" id="poolCount">--</div>
+          </div>
+        </div>
+
+        <form class="probe-form" id="probeForm">
+          <label for="mintInput" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Solana token mint address</label>
+          <input
+            id="mintInput"
+            class="probe-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            value="SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3"
+            placeholder="Paste Solana token mint to run live audit"
+          />
+          <button class="btn-primary" type="submit" id="probeBtn">Run Audit</button>
+        </form>
+        <div class="probe-result" id="probeResult">
+          Select any pool row below or submit a Solana mint address to inspect live CoinGecko liquidity, Top-10 concentration, and Solana RPC mint/freeze authorities.
+        </div>
+      </div>
+
+      <div class="chart-stage" aria-label="Liquidity depth versus guard score chart">
+        <div class="chart-head">
+          <span class="chart-title">Pool Depth vs. Guard Risk Matrix</span>
+          <span class="chart-meta" id="chartMeta">Awaiting live CoinGecko feed</span>
+        </div>
+        <div class="chart-svg-wrap">
+          <svg id="depthChart" viewBox="0 0 640 230" role="img" aria-label="Scatter chart comparing Solana pool liquidity depth against PocketGuard risk score"></svg>
+        </div>
+        <div class="chart-legend">
+          <div class="legend-keys">
+            <span class="legend-item"><span class="swatch" style="background:#10b981;"></span>Safe (75-99)</span>
+            <span class="legend-item"><span class="swatch" style="background:#f59e0b;"></span>Watch (45-74)</span>
+            <span class="legend-item"><span class="swatch" style="background:#ef4444;"></span>Critical (&lt;45)</span>
+          </div>
+          <span class="mono" id="chartHoverNote">Hover or click any point</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="feed">
+      <div class="section-head">
+        <h2>Live Solana Guard Feed</h2>
+        <span class="section-note">Click any row to audit on-chain authorities and holder concentration</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th>Pair</th>
+              <th>Price (USD)</th>
+              <th>Liquidity</th>
+              <th>1h Change</th>
+              <th>Guard Grade</th>
+            </tr>
+          </thead>
+          <tbody id="feedBody">
+            <tr>
+              <td colspan="6" class="muted">Loading live CoinGecko on-chain pools...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="endpoints">
+      <div class="section-head">
+        <h2>Android Client API Contract</h2>
+        <span class="section-note">Device guard routes authenticate via POST /api/v1/device/register + X-Device-Token</span>
+      </div>
+      <div class="table-wrap">
+        <table class="endpoint-table">
+          <thead>
+            <tr>
+              <th>Method and Route</th>
+              <th>Auth</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono">POST /api/v1/device/register</td>
+              <td class="muted">Public</td>
+              <td>Issue HMAC-signed deviceId and X-Device-Token credentials</td>
+            </tr>
+            <tr>
+              <td class="mono">GET /api/v1/watchlist/featured</td>
+              <td class="muted">Public</td>
+              <td>Featured SKR plus active and long-tail Solana pools with spoof filtering</td>
+            </tr>
+            <tr>
+              <td class="mono">GET /api/v1/token/:mint/audit</td>
+              <td class="muted">Public</td>
+              <td>CoinGecko pool depth, Top-10 holders, trades, and Solana RPC authority audit</td>
+            </tr>
+            <tr>
+              <td class="mono">GET /api/v1/widget/summary</td>
+              <td class="muted">Optional</td>
+              <td>Compact Android Glance widget payload (binds private alerts when token provided)</td>
+            </tr>
+            <tr>
+              <td class="mono">GET /api/v1/wallet/:pubkey/seeker-profile</td>
+              <td class="muted">Optional</td>
+              <td>Solana RPC Token-2022 SGT membership and SKR balance verification</td>
+            </tr>
+            <tr>
+              <td class="mono">POST /api/v1/wallet/verify-ownership</td>
+              <td class="safe">Token</td>
+              <td>Verify MWA Ed25519 signature to unlock verified SGT/SKR priority polling</td>
+            </tr>
+            <tr>
+              <td class="mono">GET / POST / DELETE /api/v1/guard/rules</td>
+              <td class="safe">Token</td>
+              <td>Manage device liquidity floor, 5m drawdown, and whale-sell thresholds</td>
+            </tr>
+            <tr>
+              <td class="mono">GET /api/v1/guard/stream</td>
+              <td class="safe">Token</td>
+              <td>Server-Sent Events channel for Android Foreground Service alerts</td>
+            </tr>
+            <tr>
+              <td class="mono">POST /api/v1/guard/test-drill</td>
+              <td class="safe">Token</td>
+              <td>Live-quoted TEST DRILL drain alert for instant lock-screen notification testing</td>
+            </tr>
+            <tr>
+              <td class="mono">POST /api/v1/swap/emergency-exit/tx</td>
+              <td class="muted">Public</td>
+              <td>Unsigned Jupiter swap tx with sign-only Memo fallback for MWA verification</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <span>
+        <strong>Data by CoinGecko API</strong> ·
+        <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">coingecko.com/en/api</a>
+      </span>
+      <span>
+        <a href="/api/health">/api/health</a> ·
+        <a href="/api/v1/openapi.json">/api/v1/openapi.json</a>
+      </span>
+    </footer>
+  </main>
+
+  <script>
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const fmtUsd = (n) => {
+      const v = Number(n || 0);
+      if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+      if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
+      if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
+      return '$' + v.toFixed(2);
+    };
+    const fmtPrice = (n) => {
+      const v = Number(n || 0);
+      if (v <= 0) return '--';
+      return v < 0.01 ? '$' + v.toFixed(6) : '$' + v.toFixed(4);
+    };
+    const gradeClass = (grade) => {
+      if (grade === 'SAFE') return 'safe';
+      if (grade === 'WATCH' || grade === 'DEGRADED' || grade === 'UNKNOWN') return 'watch';
+      return 'critical';
+    };
+    const gradeColor = (grade) => {
+      if (grade === 'SAFE') return '#10b981';
+      if (grade === 'WATCH' || grade === 'DEGRADED' || grade === 'UNKNOWN') return '#f59e0b';
+      return '#ef4444';
+    };
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function renderDepthChart(items) {
+      const svg = document.getElementById('depthChart');
+      const hoverNote = document.getElementById('chartHoverNote');
+      const meta = document.getElementById('chartMeta');
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+      const W = 640;
+      const H = 230;
+      const padL = 44;
+      const padR = 20;
+      const padT = 18;
+      const padB = 34;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      // Subtle risk threshold bands
+      svg.appendChild(svgEl('rect', {
+        x: padL, y: padT, width: plotW, height: plotH * 0.25,
+        fill: 'rgba(16, 185, 129, 0.05)'
+      }));
+      svg.appendChild(svgEl('rect', {
+        x: padL, y: padT + plotH * 0.55, width: plotW, height: plotH * 0.45,
+        fill: 'rgba(239, 68, 68, 0.05)'
+      }));
+
+      // Horizontal score grid lines (25, 50, 75, 100)
+      for (const score of [25, 50, 75, 100]) {
+        const y = padT + plotH * (1 - score / 100);
+        svg.appendChild(svgEl('line', {
+          x1: padL, y1: y, x2: W - padR, y2: y,
+          stroke: '#1e2736', 'stroke-width': 1
+        }));
+        svg.appendChild(svgEl('text', {
+          x: padL - 8, y: y + 4,
+          fill: '#94a3b8', 'font-size': 11, 'font-family': 'monospace', 'text-anchor': 'end'
+        }, String(score)));
+      }
+
+      // Vertical log-depth grid lines ($10K, $100K, $1M, $10M)
+      const minLog = 3.5; // ~$3.1K
+      const maxLog = 7.5; // ~$31.6M
+      const xTicks = [
+        { val: 1e4, label: '$10K' },
+        { val: 1e5, label: '$100K' },
+        { val: 1e6, label: '$1M' },
+        { val: 1e7, label: '$10M' }
+      ];
+      for (const tick of xTicks) {
+        const ratio = (Math.log10(tick.val) - minLog) / (maxLog - minLog);
+        const x = padL + Math.max(0, Math.min(1, ratio)) * plotW;
+        svg.appendChild(svgEl('line', {
+          x1: x, y1: padT, x2: x, y2: padT + plotH,
+          stroke: '#1e2736', 'stroke-width': 1, 'stroke-dasharray': '3 3'
+        }));
+        svg.appendChild(svgEl('text', {
+          x, y: H - 10,
+          fill: '#94a3b8', 'font-size': 11, 'font-family': 'monospace', 'text-anchor': 'middle'
+        }, tick.label));
+      }
+
+      // Plot live pools with collision-aware label placement
+      const plotted = items.filter((it) => Number(it.liquidityUsd) > 0).slice(0, 12);
+      meta.textContent = plotted.length + ' pools plotted · log depth vs score';
+
+      const placedLabels = [];
+      const overlaps = (box) =>
+        placedLabels.some(
+          (b) => !(box.x2 + 6 < b.x1 || box.x1 - 6 > b.x2 || box.y2 + 4 < b.y1 || box.y1 - 4 > b.y2),
+        );
+
+      // Draw priority items last so SKR & critical alerts sit cleanly on top
+      const ordered = [...plotted].sort((a, b) => {
+        const pa = a.isSeekerNative ? 3 : a.riskGrade === 'CRITICAL' ? 2 : 1;
+        const pb = b.isSeekerNative ? 3 : b.riskGrade === 'CRITICAL' ? 2 : 1;
+        return pa - pb;
+      });
+
+      const points = ordered.map((item) => {
+        const logLiq = Math.log10(Math.max(1000, Number(item.liquidityUsd)));
+        const xRatio = Math.max(0.03, Math.min(0.96, (logLiq - minLog) / (maxLog - minLog)));
+        const yRatio = Math.max(0.06, Math.min(0.95, Number(item.riskScore || 0) / 100));
+        return {
+          item,
+          xRatio,
+          cx: padL + xRatio * plotW,
+          cy: padT + (1 - yRatio) * plotH,
+        };
+      });
+
+      // Place labels highest-priority first to prevent overlap
+      const labelByMint = new Map();
+      const labelPriority = [...points].sort((a, b) => {
+        const scoreA = (a.item.isSeekerNative ? 1000 : 0) + (a.item.riskGrade === 'CRITICAL' ? 500 : 0) + Math.log10(Math.max(1, a.item.liquidityUsd));
+        const scoreB = (b.item.isSeekerNative ? 1000 : 0) + (b.item.riskGrade === 'CRITICAL' ? 500 : 0) + Math.log10(Math.max(1, b.item.liquidityUsd));
+        return scoreB - scoreA;
+      });
+
+      for (const pt of labelPriority) {
+        if (placedLabels.length >= 5) break;
+        const text = String(pt.item.symbol || '').slice(0, 12);
+        const estW = Math.max(26, text.length * 7.2);
+        const candidates = [
+          { x: pt.cx + 10, y: pt.cy + 4, anchor: 'start' },
+          { x: pt.cx - 10, y: pt.cy + 4, anchor: 'end' },
+          { x: pt.cx, y: pt.cy - 11, anchor: 'middle' },
+          { x: pt.cx, y: pt.cy + 18, anchor: 'middle' },
+        ];
+        for (const cand of candidates) {
+          const x1 = cand.anchor === 'start' ? cand.x : cand.anchor === 'end' ? cand.x - estW : cand.x - estW / 2;
+          const x2 = x1 + estW;
+          const y1 = cand.y - 11;
+          const y2 = cand.y + 2;
+          if (x1 < padL || x2 > W - padR || y1 < padT || y2 > padT + plotH) continue;
+          const box = { x1, x2, y1, y2 };
+          if (!overlaps(box)) {
+            placedLabels.push(box);
+            labelByMint.set(pt.item.tokenMint, { ...cand, text });
+            break;
+          }
+        }
+      }
+
+      for (const { item, cx, cy } of points) {
+        const color = gradeColor(item.riskGrade);
+        const r = item.isSeekerNative ? 7.5 : 5.5;
+
+        const g = svgEl('g', { style: 'cursor:pointer' });
+        if (item.isSeekerNative) {
+          g.appendChild(svgEl('circle', {
+            cx, cy, r: 12,
+            fill: 'none', stroke: '#10b981', 'stroke-width': 1.2, 'stroke-opacity': 0.6
+          }));
+        }
+        g.appendChild(svgEl('circle', {
+          cx, cy, r,
+          fill: color, 'fill-opacity': 0.88,
+          stroke: '#080b0f', 'stroke-width': 1.5
+        }));
+
+        const lbl = labelByMint.get(item.tokenMint);
+        if (lbl) {
+          g.appendChild(svgEl('text', {
+            x: lbl.x,
+            y: lbl.y,
+            fill: item.isSeekerNative ? '#34d399' : '#e2e8f0',
+            'font-size': 11,
+            'font-weight': item.isSeekerNative ? 600 : 400,
+            'font-family': 'monospace',
+            'text-anchor': lbl.anchor
+          }, lbl.text));
+        }
+
+        const updateNote = () => {
+          hoverNote.textContent =
+            item.symbol + ' · ' + fmtUsd(item.liquidityUsd) + ' · ' + item.riskGrade + ' (' + item.riskScore + ')';
+        };
+        g.addEventListener('mouseenter', updateNote);
+        g.addEventListener('click', () => {
+          updateNote();
+          runMintAudit(item.tokenMint);
+        });
+        svg.appendChild(g);
+      }
+    }
+
+    async function runMintAudit(mint) {
+      const clean = String(mint || '').trim();
+      const input = document.getElementById('mintInput');
+      const box = document.getElementById('probeResult');
+      if (!clean) {
+        box.textContent = 'Enter a Solana token mint address to run an on-chain risk audit.';
+        box.style.borderLeftColor = '#f59e0b';
+        return;
+      }
+      input.value = clean;
+      box.textContent = 'Auditing ' + clean.slice(0, 8) + '...' + clean.slice(-4) + ' via CoinGecko Pro and Solana RPC...';
+      box.style.borderLeftColor = '#94a3b8';
+
+      try {
+        const res = await fetch('/api/v1/token/' + encodeURIComponent(clean) + '/audit');
+        const payload = await res.json();
+        if (!res.ok) {
+          box.textContent = 'Audit error (' + res.status + '): ' + (payload.error || 'Request failed');
+          box.style.borderLeftColor = '#ef4444';
+          return;
+        }
+        const a = payload.audit;
+        const authLabel = a.authorities
+          ? (a.authorities.isFreezeRevoked ? 'Freeze revoked' : 'FREEZE ACTIVE') + ' / ' +
+            (a.authorities.isMintRevoked ? 'Mint revoked' : 'Mint active')
+          : 'Authorities unverified';
+        const top10 = a.holders?.top10Pct != null ? 'Top10 ' + a.holders.top10Pct + '%' : 'Holders unverified';
+        box.textContent =
+          a.symbol + ' [' + a.riskGrade + ' ' + (a.riskScore ?? '--') + '] · ' +
+          fmtPrice(a.priceUsd) + ' · Depth ' + fmtUsd(a.liquidityUsd) + ' · ' +
+          top10 + ' · ' + authLabel + ' · ' + a.recommendedAction;
+        box.style.borderLeftColor = gradeColor(a.riskGrade);
+      } catch (err) {
+        box.textContent = 'Audit request failed: ' + (err?.message || 'network error');
+        box.style.borderLeftColor = '#ef4444';
+      }
+    }
+
+    function renderFeedTable(items) {
+      const tbody = document.getElementById('feedBody');
+      while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+
+      if (!items.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.className = 'muted';
+        td.textContent = 'No live pools available right now.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const row of items.slice(0, 10)) {
+        const tr = document.createElement('tr');
+        tr.className = 'clickable';
+        tr.addEventListener('click', () => runMintAudit(row.tokenMint));
+
+        const tdSym = document.createElement('td');
+        tdSym.className = 'mono';
+        tdSym.textContent = row.symbol + (row.isSeekerNative ? ' [Seeker]' : '');
+        tr.appendChild(tdSym);
+
+        const tdPair = document.createElement('td');
+        tdPair.textContent = row.pairLabel || '';
+        tr.appendChild(tdPair);
+
+        const tdPrice = document.createElement('td');
+        tdPrice.className = 'mono';
+        tdPrice.textContent = fmtPrice(row.priceUsd);
+        tr.appendChild(tdPrice);
+
+        const tdLiq = document.createElement('td');
+        tdLiq.className = 'mono';
+        tdLiq.textContent = fmtUsd(row.liquidityUsd);
+        tr.appendChild(tdLiq);
+
+        const tdChg = document.createElement('td');
+        if (row.change1hPct === null || row.change1hPct === undefined) {
+          tdChg.className = 'mono muted';
+          tdChg.textContent = 'N/A';
+        } else {
+          const chg = Number(row.change1hPct);
+          tdChg.className = 'mono ' + (chg >= 0 ? 'safe' : 'critical');
+          tdChg.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%';
+        }
+        tr.appendChild(tdChg);
+
+        const tdGrade = document.createElement('td');
+        tdGrade.className = 'mono ' + gradeClass(row.riskGrade);
+        tdGrade.textContent = row.riskGrade + ' (' + row.riskScore + ')';
+        tr.appendChild(tdGrade);
+
+        tbody.appendChild(tr);
+      }
+    }
+
+    document.getElementById('probeForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      runMintAudit(document.getElementById('mintInput').value);
+    });
+
+    Promise.all([
+      fetch('/api/health').then((r) => r.json()),
+      fetch('/api/v1/watchlist/featured').then((r) => r.json())
+    ])
+      .then(([health, feed]) => {
+        const statusText = document.getElementById('statusText');
+        const statusDot = document.getElementById('statusDot');
+        const cgLive = Boolean(health.coingecko?.configured);
+        statusText.textContent = cgLive
+          ? 'Online · CoinGecko ' + String(health.coingecko?.tier || 'pro').toUpperCase()
+          : 'Degraded · Key missing';
+        statusDot.style.background = cgLive ? '#10b981' : '#f59e0b';
+
+        const items = Array.isArray(feed.items) ? feed.items : [];
+        document.getElementById('poolCount').textContent = String(items.length);
+        const skr = items.find((i) => i.isSeekerNative) || items[0];
+        if (skr) {
+          document.getElementById('skrPrice').textContent = fmtPrice(skr.priceUsd);
+          document.getElementById('skrLiq').textContent = fmtUsd(skr.liquidityUsd);
+        }
+        renderDepthChart(items);
+        renderFeedTable(items);
+        if (skr?.tokenMint) {
+          runMintAudit(skr.tokenMint);
+        }
+      })
+      .catch(() => {
+        const statusText = document.getElementById('statusText');
+        const statusDot = document.getElementById('statusDot');
+        statusText.textContent = 'Gateway offline';
+        statusDot.style.background = '#ef4444';
+      });
+  </script>
+</body>
+</html>
