@@ -333,6 +333,8 @@ private fun PocketGuardRoot(
             walletAddress = uiState.walletAddress!!,
             profile = uiState.seekerProfile,
             isLoading = uiState.isLoadingProfile,
+            isVerifyingOwnership = uiState.isVerifyingOwnership,
+            onVerifyOwnership = { viewModel.verifyWalletOwnership(activity) },
             onRefresh = { uiState.walletAddress?.let { viewModel.refreshSeekerProfile(it) } },
             onDisconnect = { viewModel.disconnectWallet() },
             onDismiss = { viewModel.closeWalletSheet() },

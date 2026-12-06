@@ -67,18 +67,24 @@ class DeviceIdStore(context: Context) {
                     put("severity", a.severity.name)
                     put("type", a.type)
                     put("tokenMint", a.tokenMint)
+                    if (!a.poolAddress.isNullOrBlank()) put("poolAddress", a.poolAddress)
                     put("symbol", a.symbol)
                     put("pairLabel", a.pairLabel)
                     put("title", a.title)
                     put("body", a.body)
+                    put("deliverySource", a.deliverySource)
                     put(
                         "metrics",
                         JSONObject().apply {
                             put("livePriceUsd", a.metrics.livePriceUsd)
                             put("liveLiquidityUsd", a.metrics.liveLiquidityUsd)
-                            put("simulatedDropPct", a.metrics.simulatedDropPct)
-                            put("quoteOutUsdc", a.metrics.quoteOutUsdc)
-                            put("priceImpactPct", a.metrics.priceImpactPct)
+                            a.metrics.simulatedDropPct?.let { put("simulatedDropPct", it) }
+                            a.metrics.change5mPct?.let { put("change5mPct", it) }
+                            a.metrics.liqDropPct?.let { put("liqDropPct", it) }
+                            a.metrics.thresholdLiquidityUsd?.let { put("thresholdLiquidityUsd", it) }
+                            a.metrics.whaleSellUsd?.let { put("whaleSellUsd", it) }
+                            a.metrics.quoteOutUsdc?.let { put("quoteOutUsdc", it) }
+                            a.metrics.priceImpactPct?.let { put("priceImpactPct", it) }
                         }
                     )
                     put(

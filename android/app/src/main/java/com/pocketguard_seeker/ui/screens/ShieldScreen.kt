@@ -68,7 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.pocketguard_seeker.data.StreamState
 import com.pocketguard_seeker.widget.PocketGuardWidgetReceiver
 import com.pocketguard_seeker.ui.components.CoinGeckoAttributionBar
-import com.pocketguard_seeker.ui.components.RiskBadge
+import com.pocketguard_seeker.ui.components.PoolDepthBadge
 import com.pocketguard_seeker.ui.components.StatusTag
 import com.pocketguard_seeker.ui.components.TokenAvatar
 import com.pocketguard_seeker.ui.theme.MonoCodeStyle
@@ -566,17 +566,23 @@ private fun WalletCapsule(
         }
     } else {
         val verifiedTier = profile?.takeUnless { it.isRpcVerificationUnavailable }?.tier
+        val isOwned = profile?.ownershipVerified == true
+        val isPriorityActive = isOwned && profile.priorityPollingSec <= 10
         val badgeText = when {
-            profile?.isRpcVerificationUnavailable == true -> "RPC Degraded · Unverified"
-            verifiedTier == null || verifiedTier == "UNVERIFIED" -> "UNVERIFIED"
-            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> "SGT VERIFIED"
-            verifiedTier == "SKR_HOLDER_PRIORITY" -> "SKR HOLDER"
-            else -> "STANDARD"
+            profile?.isRpcVerificationUnavailable == true -> "RPC DEGRADED"
+            isPriorityActive -> if (verifiedTier == "SEEKER_GENESIS_PRIORITY") "SGT · 10S" else "SKR · 10S"
+            isOwned -> "MWA · 30S"
+            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> "SGT · VERIFY"
+            verifiedTier == "SKR_HOLDER_PRIORITY" -> "SKR · VERIFY"
+            verifiedTier == null || verifiedTier == "UNVERIFIED" -> "VERIFY MWA"
+            else -> "VERIFY MWA"
         }
-        val badgeColor = when (verifiedTier) {
-            "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
-            "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
-            else -> PgColors.TextSecondary
+        val badgeColor = when {
+            isPriorityActive -> PgColors.SeekerMint
+            isOwned -> PgColors.SafeGreen
+            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
+            verifiedTier == "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
+            else -> PgColors.WatchAmber
         }
         Surface(
             modifier = Modifier.clickable(onClick = onOpenProfile),
@@ -651,7 +657,7 @@ private fun SeekerNativeShieldCard(
                     )
                 }
             }
-            RiskBadge(score = pool.riskScore, grade = pool.riskGrade)
+            PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade)
         }
 
         Row(
@@ -685,15 +691,18 @@ private fun SeekerNativeShieldCard(
             }
         }
 
-        if (pool.riskSummary.isNotBlank()) {
-            Text(
-                text = pool.riskSummary + if (rule != null) " · Guard floor ${Formatters.formatCompactUsd(rule.minLiquidityUsd)}" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = PgColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = buildString {
+                append("Pool depth snapshot · Tap for 4-point RPC & holder audit")
+                if (rule != null) {
+                    append(" · Floor ${Formatters.formatCompactUsd(rule.minLiquidityUsd)}")
+                }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = PgColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -799,7 +808,7 @@ private fun PoolRow(
                         color = if (pool.change24hPct >= 0) PgColors.SafeGreen else PgColors.CriticalRed,
                     ),
                 )
-                RiskBadge(score = pool.riskScore, grade = pool.riskGrade)
+                PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade)
             }
         }
     }

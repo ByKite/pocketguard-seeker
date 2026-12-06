@@ -2,6 +2,8 @@
 
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   ATTRIBUTION,
   KNOWN_MINTS,
@@ -35,6 +37,68 @@ let pollCycleTick = 0;
 export const alertBus = new EventEmitter();
 alertBus.setMaxListeners(200);
 
+function getMonitorStatePath() {
+  const raw = (process.env.STATE_FILE || '').trim();
+  return raw || null;
+}
+
+function persistMonitorState() {
+  const filePath = getMonitorStatePath();
+  if (!filePath) return;
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const payload = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      rulesByDevice: Object.fromEntries(rulesByDevice.entries()),
+      priorityDevices: Array.from(priorityDevices.values()),
+    };
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch {
+    // Non-fatal persistence error; keep in-memory state active
+  }
+}
+
+export function loadMonitorStateFromDisk() {
+  const filePath = getMonitorStatePath();
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    rulesByDevice.clear();
+    priorityDevices.clear();
+    if (parsed?.rulesByDevice && typeof parsed.rulesByDevice === 'object') {
+      for (const [deviceId, rules] of Object.entries(parsed.rulesByDevice)) {
+        if (!Array.isArray(rules) || rules.length === 0) continue;
+        try {
+          const validId = assertValidDeviceId(deviceId);
+          rulesByDevice.set(validId, rules.slice(0, MAX_RULES_PER_DEVICE));
+        } catch {
+          // Skip invalid device key
+        }
+      }
+    }
+    if (Array.isArray(parsed?.priorityDevices)) {
+      for (const id of parsed.priorityDevices) {
+        try {
+          priorityDevices.add(assertValidDeviceId(id));
+        } catch {
+          // Skip invalid device key
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function shortAddress(addr) {
+  if (!addr || addr.length < 12) return addr || '';
+  return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+}
+
 function assertValidDeviceId(raw) {
   const id = String(raw || '').trim().slice(0, 64);
   if (!id || !/^[a-zA-Z0-9._:-]+$/.test(id)) {
@@ -50,6 +114,7 @@ export function setDevicePriority(deviceId, isPriority) {
   } else {
     priorityDevices.delete(id);
   }
+  persistMonitorState();
   return priorityDevices.has(id);
 }
 
@@ -86,6 +151,7 @@ export function upsertRule(deviceId, input) {
 
   const next = [rule, ...filtered].slice(0, MAX_RULES_PER_DEVICE);
   rulesByDevice.set(id, next);
+  persistMonitorState();
   return rule;
 }
 
@@ -105,6 +171,7 @@ export function deleteRule(deviceId, tokenMint) {
   } else {
     rulesByDevice.set(id, next);
   }
+  persistMonitorState();
   return true;
 }
 
@@ -168,6 +235,7 @@ export async function triggerTestDrill({
   let livePriceUsd = 0;
   let liveLiquidityUsd = 0;
   let pairLabel = `${symbol} / USDC`;
+  let poolAddress = null;
   let quoteOutUsdc = null;
   let priceImpactPct = 0;
 
@@ -179,6 +247,7 @@ export async function triggerTestDrill({
       livePriceUsd = row.priceUsd;
       liveLiquidityUsd = row.liquidityUsd;
       pairLabel = row.pairLabel;
+      poolAddress = row.poolAddress || null;
       symbol = row.symbol || symbol;
     }
   } catch {
@@ -204,14 +273,17 @@ export async function triggerTestDrill({
     severity: 'CRITICAL',
     type: 'LIQUIDITY_DRAIN_DRILL',
     tokenMint,
+    poolAddress,
     symbol,
     pairLabel,
     title: `[TEST DRILL] ${symbol} Pool Drain Guard Triggered`,
-    body: `Live CoinGecko depth $${Math.round(liveLiquidityUsd).toLocaleString('en-US')} · Simulated ${simulatedDropPct}% 5m drain drill. Tap Emergency Exit to sign Jupiter swap to USDC via MWA.`,
+    body: `${poolAddress ? `Pool ${shortAddress(poolAddress)} · ` : ''}Live CoinGecko depth $${Math.round(liveLiquidityUsd).toLocaleString('en-US')} · Simulated ${simulatedDropPct}% 5m drain drill. Tap Emergency Exit to sign Jupiter swap to USDC via MWA.`,
     metrics: {
       livePriceUsd,
       liveLiquidityUsd,
       simulatedDropPct,
+      change5mPct: simulatedDropPct,
+      thresholdLiquidityUsd: null,
       quoteOutUsdc,
       priceImpactPct,
     },
@@ -247,6 +319,7 @@ export async function runMonitorTick({
   batchSize = DEFAULT_BATCH_SIZE,
   fetchPoolsFn = fetchTokenPools,
   fetchTradesFn = fetchPoolTrades,
+  quoteFn = fetchJupiterQuote,
   cooldownMs = ALERT_COOLDOWN_MS,
   priorityOnly = false,
 } = {}) {
@@ -333,28 +406,63 @@ export async function runMonitorTick({
           whaleSellAlerted = true;
         }
 
-        const body = breachedLiq
-          ? `Pool liquidity fell to $${Math.round(row.liquidityUsd).toLocaleString('en-US')} (below $${Math.round(rule.minLiquidityUsd).toLocaleString('en-US')} floor).`
+        let quoteOutUsdc = null;
+        let priceImpactPct = null;
+        if (typeof quoteFn === 'function') {
+          try {
+            const q = await quoteFn({
+              inputMint: mint,
+              outputMint: KNOWN_MINTS.USDC,
+              amountAtomic: rule.emergencyAmountAtomic,
+              slippageBps: 150,
+            });
+            if (q?.quote?.outAmount) {
+              quoteOutUsdc = Number((Number(q.quote.outAmount) / 1e6).toFixed(4));
+            }
+            if (q?.quote?.priceImpactPct !== undefined) {
+              priceImpactPct = Number((toNum(q.quote.priceImpactPct) * 100).toFixed(4));
+            }
+          } catch {
+            // Non-fatal: keep quoteOutUsdc null and let the user quote on Exit Sheet
+          }
+        }
+
+        const sym = row.symbol || rule.symbol;
+        const poolPrefix = row.poolAddress ? `Pool ${shortAddress(row.poolAddress)} · ` : '';
+        const title = breachedLiq
+          ? `${sym} Depth Below $${Math.round(rule.minLiquidityUsd).toLocaleString('en-US')}`
           : breachedWhale
-            ? `Whale sell of $${Math.round(largestFreshSell.volumeUsd).toLocaleString('en-US')} on ${row.symbol || rule.symbol} exceeded your $${Math.round(rule.maxWhaleSellUsd).toLocaleString('en-US')} limit.`
-            : `Rapid 5m drawdown ${(row.change5mPct ?? 0).toFixed(2)}% (liq change ${liqDropPct.toFixed(1)}%).`;
+            ? `${sym} Whale Sell $${Math.round(largestFreshSell.volumeUsd).toLocaleString('en-US')}`
+            : `${sym} 5m Drawdown (${(row.change5mPct ?? liqDropPct).toFixed(1)}%)`;
+
+        const body = breachedLiq
+          ? `${poolPrefix}Live depth $${Math.round(row.liquidityUsd).toLocaleString('en-US')} fell below $${Math.round(rule.minLiquidityUsd).toLocaleString('en-US')} floor.`
+          : breachedWhale
+            ? `${poolPrefix}Whale sell $${Math.round(largestFreshSell.volumeUsd).toLocaleString('en-US')} on ${sym} exceeded $${Math.round(rule.maxWhaleSellUsd).toLocaleString('en-US')} limit.`
+            : `${poolPrefix}Rapid 5m drawdown ${(row.change5mPct ?? 0).toFixed(2)}% (liq change ${liqDropPct.toFixed(1)}%).`;
 
         const alert = pushAlert(deviceId, {
           isTestDrill: false,
           severity: 'CRITICAL',
           type: alertType,
           tokenMint: mint,
-          symbol: row.symbol || rule.symbol,
+          poolAddress: row.poolAddress || null,
+          symbol: sym,
           pairLabel: row.pairLabel,
-          title: `${row.symbol || rule.symbol} Guard Alert`,
+          title,
           body,
           metrics: {
             livePriceUsd: row.priceUsd,
             liveLiquidityUsd: row.liquidityUsd,
             change5mPct: row.change5mPct,
             liqDropPct: Number(liqDropPct.toFixed(2)),
+            thresholdLiquidityUsd: rule.minLiquidityUsd,
+            thresholdDrop5mPct: rule.maxDrop5mPct,
+            thresholdWhaleSellUsd: rule.maxWhaleSellUsd,
             whaleSellUsd: breachedWhale ? largestFreshSell.volumeUsd : null,
             whaleTxHash: breachedWhale ? largestFreshSell.txHash || null : null,
+            quoteOutUsdc,
+            priceImpactPct,
           },
           action: {
             type: 'EMERGENCY_EXIT_USDC',
@@ -406,6 +514,7 @@ export function getMonitorStats() {
     totalRules,
     trackedSnapshots: lastPoolSnapshots.size,
     pollCursor,
+    persistenceEnabled: Boolean(getMonitorStatePath()),
   };
 }
 

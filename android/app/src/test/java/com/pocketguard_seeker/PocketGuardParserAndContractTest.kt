@@ -212,4 +212,75 @@ class PocketGuardParserAndContractTest {
         assertFalse(audit.flow.available)
         assertNull(audit.flow.sellVolumeRatio)
     }
+
+    @Test
+    fun parsesRealThresholdAlertWithPoolAddressFloorAndNullableQuote() {
+        val breached = PocketGuardJsonParser.parseAlert(
+            JSONObject("""
+                {
+                  "alertId": "alrt_live_001",
+                  "deviceId": "pgd_1234567890abcdef",
+                  "createdAt": "2026-12-06T01:02:03.000Z",
+                  "isTestDrill": false,
+                  "severity": "CRITICAL",
+                  "type": "LIQUIDITY_THRESHOLD_BREACH",
+                  "tokenMint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                  "poolAddress": "PoolAddr11111111111111111111111111111111111",
+                  "symbol": "SKR",
+                  "title": "SKR Depth Below $500,000",
+                  "body": "Pool Pool...1111 · Live depth $420,000 fell below $500,000 floor.",
+                  "metrics": {
+                    "livePriceUsd": 0.0077,
+                    "liveLiquidityUsd": 420000,
+                    "change5mPct": -2.4,
+                    "thresholdLiquidityUsd": 500000,
+                    "quoteOutUsdc": 0.7712,
+                    "priceImpactPct": 0.42
+                  }
+                }
+            """.trimIndent()),
+            deliverySource = "SSE",
+        )
+
+        assertFalse(breached.isTestDrill)
+        assertEquals("SSE", breached.deliverySource)
+        assertEquals("PoolAddr11111111111111111111111111111111111", breached.poolAddress)
+        assertNull(breached.metrics.simulatedDropPct)
+        assertEquals(-2.4, breached.metrics.change5mPct!!, 0.001)
+        assertEquals(500000.0, breached.metrics.thresholdLiquidityUsd!!, 0.001)
+        assertEquals(0.7712, breached.metrics.quoteOutUsdc!!, 0.0001)
+
+        // Null Jupiter quote stays null rather than rendering $0.00 USDC
+        val noQuote = PocketGuardJsonParser.parseAlert(
+            JSONObject("""
+                {
+                  "alertId": "alrt_live_002",
+                  "isTestDrill": false,
+                  "type": "WHALE_SELL_BREACH",
+                  "metrics": {
+                    "liveLiquidityUsd": 210000,
+                    "whaleSellUsd": 18500,
+                    "quoteOutUsdc": null
+                  }
+                }
+            """.trimIndent())
+        )
+        assertNull(noQuote.metrics.quoteOutUsdc)
+        assertEquals(18500.0, noQuote.metrics.whaleSellUsd!!, 0.001)
+    }
+
+    @Test
+    fun parsesWalletChallengeResponse() {
+        val ch = PocketGuardJsonParser.parseWalletChallenge(
+            JSONObject("""
+                {
+                  "challengeId": "chl_0123456789abcdef",
+                  "message": "PocketGuard Seeker Wallet Verification\nNonce: xyz",
+                  "expiresAt": "2026-12-06T02:00:00.000Z"
+                }
+            """.trimIndent())
+        )
+        assertEquals("chl_0123456789abcdef", ch.challengeId)
+        assertTrue(ch.message.contains("Nonce: xyz"))
+    }
 }

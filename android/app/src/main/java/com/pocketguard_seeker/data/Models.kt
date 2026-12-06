@@ -221,6 +221,12 @@ data class SeekerProfileResponse(
     val meta: ApiMeta,
 )
 
+data class WalletChallengeResponse(
+    val challengeId: String,
+    val message: String,
+    val expiresAt: String,
+)
+
 data class GuardRule(
     val id: String,
     val deviceId: String,
@@ -237,9 +243,13 @@ data class GuardRule(
 data class AlertMetrics(
     val livePriceUsd: Double,
     val liveLiquidityUsd: Double,
-    val simulatedDropPct: Double,
-    val quoteOutUsdc: Double,
-    val priceImpactPct: Double,
+    val simulatedDropPct: Double?,
+    val change5mPct: Double? = null,
+    val liqDropPct: Double? = null,
+    val thresholdLiquidityUsd: Double? = null,
+    val whaleSellUsd: Double? = null,
+    val quoteOutUsdc: Double?,
+    val priceImpactPct: Double?,
 )
 
 data class AlertAction(
@@ -259,12 +269,14 @@ data class GuardAlert(
     val severity: RiskGrade,
     val type: String,
     val tokenMint: String,
+    val poolAddress: String? = null,
     val symbol: String,
     val pairLabel: String,
     val title: String,
     val body: String,
     val metrics: AlertMetrics,
     val action: AlertAction,
+    val deliverySource: String = "LIVE",
 )
 
 data class EmergencyQuote(

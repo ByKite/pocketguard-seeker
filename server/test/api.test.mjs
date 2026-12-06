@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { PublicKey } from '@solana/web3.js';
 import { createApp } from '../server.mjs';
@@ -22,13 +25,19 @@ import {
   deleteRule,
   getAlerts,
   getMonitorStats,
+  getRules,
   isDevicePriority,
+  loadMonitorStateFromDisk,
   resetMonitorStateForTests,
   runMonitorTick,
   setDevicePriority,
   upsertRule,
 } from '../lib/monitor.mjs';
-import { resetAuthStateForTests } from '../lib/auth.mjs';
+import {
+  getVerifiedWalletForDevice,
+  loadAuthStateFromDisk,
+  resetAuthStateForTests,
+} from '../lib/auth.mjs';
 
 const app = createApp();
 
@@ -382,10 +391,15 @@ test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on tar
     return { data: { data: [] } };
   };
 
+  const mockQuote = async () => ({
+    quote: { outAmount: '1234000', priceImpactPct: '0.0025' },
+  });
+
   const tick1 = await runMonitorTick({
     batchSize: 12,
     fetchPoolsFn: mockFetchPools,
     fetchTradesFn: mockFetchTrades,
+    quoteFn: mockQuote,
     cooldownMs: 0,
   });
   for (const m of tick1.checkedMints) checkedAll.add(m);
@@ -395,6 +409,7 @@ test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on tar
     batchSize: 12,
     fetchPoolsFn: mockFetchPools,
     fetchTradesFn: mockFetchTrades,
+    quoteFn: mockQuote,
     cooldownMs: 0,
   });
   for (const m of tick2.checkedMints) checkedAll.add(m);
@@ -403,13 +418,16 @@ test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on tar
   const whaleAlerts = getAlerts('pgd_5555666677778888').filter((a) => a.type === 'WHALE_SELL_BREACH');
   assert.equal(whaleAlerts.length, 1);
   assert.equal(whaleAlerts[0].tokenMint, whaleMint);
+  assert.equal(whaleAlerts[0].poolAddress, `pool_${whaleMint.slice(0, 8)}`);
   assert.equal(whaleAlerts[0].metrics.whaleSellUsd, 12500);
+  assert.equal(whaleAlerts[0].metrics.quoteOutUsdc, 1.234);
 
   // Next tick with the same tx_hash must not re-fire duplicate whale alert
   const tick3 = await runMonitorTick({
     batchSize: 16,
     fetchPoolsFn: mockFetchPools,
     fetchTradesFn: mockFetchTrades,
+    quoteFn: mockQuote,
     cooldownMs: 0,
   });
   assert.equal(tick3.emittedAlerts.length, 0);
@@ -470,11 +488,137 @@ test('P1-3b: Priority-only 10s tick polls verified SGT devices without polling s
     priorityOnly: false,
     fetchPoolsFn: mockPools,
     fetchTradesFn: mockTrades,
+    quoteFn: null,
     cooldownMs: 0,
   });
   assert.equal(fullTick.checkedMints.length, 2);
   assert.ok(fullTick.checkedMints.includes(sgtMint));
   assert.ok(fullTick.checkedMints.includes(stdMint));
+});
+
+test('P1-3c: Real liquidity threshold breach populates poolAddress, floor threshold, live Jupiter quote, and specific alert copy', async () => {
+  resetMonitorStateForTests();
+  const deviceId = 'pgd_aabbccddeeff0011';
+  const mint = makeMint('liq-floor-breach');
+  const poolAddr = 'PoolFloorBreach1111111111111111111111111111';
+
+  upsertRule(deviceId, {
+    tokenMint: mint,
+    symbol: 'SKR',
+    minLiquidityUsd: 500_000,
+    maxDrop5mPct: 12,
+    maxWhaleSellUsd: 25_000,
+    emergencyAmountAtomic: '100000000',
+  });
+
+  const tick = await runMonitorTick({
+    fetchPoolsFn: async () => ({
+      data: {
+        data: [
+          {
+            attributes: {
+              address: poolAddr,
+              name: 'SKR / USDC',
+              base_token_price_usd: '0.0077',
+              quote_token_price_usd: '1.0',
+              reserve_in_usd: '420000',
+              price_change_percentage: { m5: '-3.4', h1: '-4.2', h24: '2.1' },
+            },
+            relationships: {
+              base_token: { data: { id: `solana_${mint}` } },
+              quote_token: { data: { id: `solana_${KNOWN_MINTS.USDC}` } },
+            },
+          },
+        ],
+      },
+    }),
+    fetchTradesFn: async () => ({ data: { data: [] } }),
+    quoteFn: async () => ({
+      quote: { outAmount: '771200', priceImpactPct: '0.0042' },
+    }),
+    cooldownMs: 0,
+  });
+
+  assert.equal(tick.emittedAlerts.length, 1);
+  const alert = tick.emittedAlerts[0];
+  assert.equal(alert.isTestDrill, false);
+  assert.equal(alert.type, 'LIQUIDITY_THRESHOLD_BREACH');
+  assert.equal(alert.poolAddress, poolAddr);
+  assert.ok(alert.title.includes('Depth Below $500,000'), `Unexpected title: ${alert.title}`);
+  assert.ok(alert.body.includes('Pool Pool...1111'), `Unexpected body: ${alert.body}`);
+  assert.equal(alert.metrics.liveLiquidityUsd, 420000);
+  assert.equal(alert.metrics.thresholdLiquidityUsd, 500000);
+  assert.equal(alert.metrics.change5mPct, -3.4);
+  assert.equal(alert.metrics.quoteOutUsdc, 0.7712);
+  assert.equal(alert.metrics.priceImpactPct, 0.42);
+});
+
+test('P1-3d: Disk persistence restores rules, priority devices, and verified Ed25519 wallet bindings across restart', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketguard-state-'));
+  const prevStateFile = process.env.STATE_FILE;
+  process.env.STATE_FILE = path.join(tmpDir, 'guard-state.json');
+
+  try {
+    resetMonitorStateForTests();
+    resetAuthStateForTests();
+
+    const reg = await (await app.request('/api/v1/device/register', { method: 'POST' })).json();
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const spki = publicKey.export({ format: 'der', type: 'spki' });
+    const solPubkey = new PublicKey(spki.subarray(spki.length - 32)).toBase58();
+
+    const ch = await (
+      await app.request('/api/v1/wallet/challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': reg.deviceToken },
+        body: JSON.stringify({ pubkey: solPubkey }),
+      })
+    ).json();
+    const sig = crypto.sign(null, Buffer.from(ch.message, 'utf8'), privateKey).toString('base64');
+    const ver = await app.request('/api/v1/wallet/verify-ownership', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': reg.deviceToken },
+      body: JSON.stringify({ challengeId: ch.challengeId, signatureBase64: sig }),
+    });
+    assert.equal(ver.status, 200);
+
+    upsertRule(reg.deviceId, {
+      tokenMint: KNOWN_MINTS.SKR,
+      symbol: 'SKR',
+      minLiquidityUsd: 350_000,
+      maxDrop5mPct: 8,
+      maxWhaleSellUsd: 20_000,
+    });
+    setDevicePriority(reg.deviceId, true);
+
+    assert.equal(getMonitorStats().persistenceEnabled, true);
+
+    // Simulate process restart by clearing memory and reloading from disk
+    resetMonitorStateForTests();
+    resetAuthStateForTests();
+    assert.equal(getRules(reg.deviceId).length, 0);
+    assert.equal(isDevicePriority(reg.deviceId), false);
+    assert.equal(getVerifiedWalletForDevice(reg.deviceId), null);
+
+    assert.equal(loadAuthStateFromDisk(), true);
+    assert.equal(loadMonitorStateFromDisk(), true);
+
+    const restoredRules = getRules(reg.deviceId);
+    assert.equal(restoredRules.length, 1);
+    assert.equal(restoredRules[0].tokenMint, KNOWN_MINTS.SKR);
+    assert.equal(restoredRules[0].minLiquidityUsd, 350_000);
+    assert.equal(isDevicePriority(reg.deviceId), true);
+    assert.equal(getVerifiedWalletForDevice(reg.deviceId)?.pubkey, solPubkey);
+  } finally {
+    if (prevStateFile === undefined) {
+      delete process.env.STATE_FILE;
+    } else {
+      process.env.STATE_FILE = prevStateFile;
+    }
+    resetMonitorStateForTests();
+    resetAuthStateForTests();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('P1-4: Jupiter quote or /swap failure still builds sign-only Memo preview with explicit non-broadcast contract', async () => {

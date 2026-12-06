@@ -42,6 +42,7 @@ import {
   getAlerts,
   getMonitorStats,
   getRules,
+  loadMonitorStateFromDisk,
   setDevicePriority,
   startMonitorLoop,
   triggerTestDrill,
@@ -53,6 +54,7 @@ import {
   extractRawTokenFromContext,
   isWalletVerifiedForDevice,
   issueDeviceCredentials,
+  loadAuthStateFromDisk,
   verifyDeviceToken,
 } from './lib/auth.mjs';
 
@@ -233,7 +235,7 @@ export function createApp() {
     return c.json({
       ok: true,
       service: 'pocketguard-seeker-server',
-      version: '1.1.0',
+      version: '1.2.0',
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       coingecko: getCoinGeckoStats(),
       monitor: getMonitorStats(),
@@ -257,7 +259,7 @@ export function createApp() {
       openapi: '3.1.0',
       info: {
         title: 'PocketGuard Seeker Proxy API',
-        version: '1.1.0',
+        version: '1.2.0',
         description:
           'Server-side CoinGecko Analyst Pro proxy, Solana on-chain authority & SGT/SKR verifier, authenticated guard monitor, and Jupiter emergency-exit transaction builder for the PocketGuard Seeker Android app.',
       },
@@ -863,6 +865,8 @@ const isDirectRun =
 if (isDirectRun) {
   const port = Number(process.env.PORT || 8441);
   const hostname = process.env.HOST || '0.0.0.0';
+  loadAuthStateFromDisk();
+  loadMonitorStateFromDisk();
   startMonitorLoop();
   const app = createApp();
   serve({ fetch: app.fetch, port, hostname }, (info) => {

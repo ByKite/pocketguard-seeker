@@ -203,7 +203,16 @@ fun TokenDetailScreen(
                             DeltaPill("24H", audit.change24hPct)
                         }
                     }
-                    RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 84.dp)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 84.dp)
+                        Text(
+                            text = "4-POINT AUDIT",
+                            style = MonoCodeStyle.copy(fontSize = 8.5.sp, color = PgColors.TextMuted),
+                        )
+                    }
                 }
             }
 

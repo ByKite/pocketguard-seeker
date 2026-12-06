@@ -376,6 +376,18 @@ private fun WidgetTokenTile(
                     maxLines = 1,
                 )
             }
+            if (token.liquidityUsd > 0.0) {
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = "Liq ${Formatters.formatCompactUsd(token.liquidityUsd)}",
+                    style = TextStyle(
+                        color = ColorProvider(Color(0xFF8B98AB)),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

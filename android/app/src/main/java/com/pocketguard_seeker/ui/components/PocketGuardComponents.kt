@@ -231,6 +231,56 @@ fun TokenAvatar(
 }
 
 @Composable
+fun PoolDepthBadge(
+    score: Int,
+    grade: RiskGrade,
+    modifier: Modifier = Modifier,
+) {
+    val fg = PgColors.forGrade(grade)
+    val bg = PgColors.bgForGrade(grade)
+    val tier = when (grade) {
+        RiskGrade.SAFE -> "HEALTHY"
+        RiskGrade.WATCH -> "WATCH"
+        RiskGrade.CRITICAL -> "THIN"
+        else -> grade.name
+    }
+    val label = if (grade == RiskGrade.UNKNOWN && score <= 0) {
+        "-- · $tier"
+    } else {
+        "$score · $tier"
+    }
+    Surface(
+        modifier = modifier,
+        color = bg,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(fg),
+            )
+            Text(
+                text = label,
+                style = TabularNumberStyle.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
 fun RiskBadge(
     score: Int,
     grade: RiskGrade,

@@ -114,7 +114,7 @@
       gap: 8px;
       font-family: var(--mono);
       font-size: 13px;
-      color: var(--accent);
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
     }
 
@@ -389,15 +389,27 @@
     }
 
     .safe {
-      color: var(--accent);
+      color: #cbd5e1;
     }
 
     .watch {
-      color: var(--warn);
+      color: #d6a45b;
     }
 
     .critical {
-      color: var(--danger);
+      color: #e06c75;
+    }
+
+    .delta-pos {
+      color: #cbd5e1;
+    }
+
+    .delta-neg {
+      color: #94a3b8;
+    }
+
+    .delta-alert {
+      color: #e06c75;
     }
 
     .muted {
@@ -483,10 +495,11 @@
         <span>PocketGuard</span>
       </a>
       <nav class="nav-links" aria-label="Gateway navigation">
-        <a href="#feed">Guard Feed</a>
-        <a href="#endpoints">API Contract</a>
+        <a href="#feed">Feed</a>
+        <a href="#endpoints">API</a>
+        <a href="https://github.com/ByKite/pocketguard-seeker/releases/latest" target="_blank" rel="noreferrer">APK v1.1.0</a>
+        <a href="https://github.com/ByKite/pocketguard-seeker" target="_blank" rel="noreferrer">GitHub</a>
         <a href="/api/v1/openapi.json">OpenAPI</a>
-        <a href="/api/health">Health</a>
         <span class="status-inline" id="statusInline">
           <span class="status-dot" id="statusDot"></span>
           <span id="statusText">Checking proxy</span>
@@ -536,21 +549,21 @@
         </div>
       </div>
 
-      <div class="chart-stage" aria-label="Liquidity depth versus guard score chart">
+      <div class="chart-stage" aria-label="Liquidity depth versus pool depth score chart">
         <div class="chart-head">
-          <span class="chart-title">Pool Depth vs. Guard Risk Matrix</span>
+          <span class="chart-title">Pool Depth Snapshot Matrix</span>
           <span class="chart-meta" id="chartMeta">Awaiting live CoinGecko feed</span>
         </div>
         <div class="chart-svg-wrap">
-          <svg id="depthChart" viewBox="0 0 640 230" role="img" aria-label="Scatter chart comparing Solana pool liquidity depth against PocketGuard risk score"></svg>
+          <svg id="depthChart" viewBox="0 0 640 230" role="img" aria-label="Scatter chart comparing Solana pool liquidity depth against PocketGuard pool-depth snapshot score"></svg>
         </div>
         <div class="chart-legend">
           <div class="legend-keys">
-            <span class="legend-item"><span class="swatch" style="background:#10b981;"></span>Safe (75-99)</span>
-            <span class="legend-item"><span class="swatch" style="background:#f59e0b;"></span>Watch (45-74)</span>
-            <span class="legend-item"><span class="swatch" style="background:#ef4444;"></span>Critical (&lt;45)</span>
+            <span class="legend-item"><span class="swatch" style="background:#34a87e;"></span>Healthy 75+</span>
+            <span class="legend-item"><span class="swatch" style="background:#c49048;"></span>Watch 45-74</span>
+            <span class="legend-item"><span class="swatch" style="background:#cf5c65;"></span>Thin &lt;45</span>
           </div>
-          <span class="mono" id="chartHoverNote">Hover or click any point</span>
+          <span class="mono" id="chartHoverNote">Click any point to audit</span>
         </div>
       </div>
     </section>
@@ -569,7 +582,7 @@
               <th>Price (USD)</th>
               <th>Liquidity</th>
               <th>1h Change</th>
-              <th>Guard Grade</th>
+              <th>Pool Depth Tier</th>
             </tr>
           </thead>
           <tbody id="feedBody">
@@ -658,7 +671,8 @@
       </span>
       <span>
         <a href="/api/health">/api/health</a> ·
-        <a href="/api/v1/openapi.json">/api/v1/openapi.json</a>
+        <a href="/api/v1/openapi.json">/api/v1/openapi.json</a> ·
+        <a href="/privacy">/privacy</a>
       </span>
     </footer>
   </main>
@@ -686,6 +700,12 @@
       if (grade === 'SAFE') return '#10b981';
       if (grade === 'WATCH' || grade === 'DEGRADED' || grade === 'UNKNOWN') return '#f59e0b';
       return '#ef4444';
+    };
+    const depthTierLabel = (grade) => {
+      if (grade === 'SAFE') return 'HEALTHY';
+      if (grade === 'WATCH') return 'WATCH';
+      if (grade === 'CRITICAL') return 'THIN';
+      return grade || 'UNKNOWN';
     };
 
     function svgEl(tag, attrs = {}, text = null) {
@@ -851,7 +871,7 @@
 
         const updateNote = () => {
           hoverNote.textContent =
-            item.symbol + ' · ' + fmtUsd(item.liquidityUsd) + ' · ' + item.riskGrade + ' (' + item.riskScore + ')';
+            item.symbol + ' · ' + fmtUsd(item.liquidityUsd) + ' · DEPTH ' + depthTierLabel(item.riskGrade) + ' (' + item.riskScore + ')';
         };
         g.addEventListener('mouseenter', updateNote);
         g.addEventListener('click', () => {
@@ -890,7 +910,7 @@
           : 'Authorities unverified';
         const top10 = a.holders?.top10Pct != null ? 'Top10 ' + a.holders.top10Pct + '%' : 'Holders unverified';
         box.textContent =
-          a.symbol + ' [' + a.riskGrade + ' ' + (a.riskScore ?? '--') + '] · ' +
+          'Full 4-Point Audit · ' + a.symbol + ' [' + a.riskGrade + ' ' + (a.riskScore ?? '--') + '] · ' +
           fmtPrice(a.priceUsd) + ' · Depth ' + fmtUsd(a.liquidityUsd) + ' · ' +
           top10 + ' · ' + authLabel + ' · ' + a.recommendedAction;
         box.style.borderLeftColor = gradeColor(a.riskGrade);
@@ -945,14 +965,14 @@
           tdChg.textContent = 'N/A';
         } else {
           const chg = Number(row.change1hPct);
-          tdChg.className = 'mono ' + (chg >= 0 ? 'safe' : 'critical');
+          tdChg.className = 'mono ' + (chg <= -5 ? 'delta-alert' : chg >= 0 ? 'delta-pos' : 'delta-neg');
           tdChg.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%';
         }
         tr.appendChild(tdChg);
 
         const tdGrade = document.createElement('td');
         tdGrade.className = 'mono ' + gradeClass(row.riskGrade);
-        tdGrade.textContent = row.riskGrade + ' (' + row.riskScore + ')';
+        tdGrade.textContent = depthTierLabel(row.riskGrade) + ' (' + row.riskScore + ')';
         tr.appendChild(tdGrade);
 
         tbody.appendChild(tr);

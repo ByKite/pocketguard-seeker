@@ -34,4 +34,27 @@ class SolanaTxAndFormatTest {
         val signedTx = byteArrayOf(1) + fakeSig + byteArrayOf(0x80.toByte(), 1, 0, 1)
         assertEquals(Base58.encodeToString(fakeSig), SolanaTxUtils.extractPrimarySignatureBase58(signedTx))
     }
+
+    @Test
+    fun extractsDetachedEd25519SignatureFromMwaSignMessagesPayloads() {
+        val message = "PocketGuard Seeker Wallet Verification\nNonce: abc123".toByteArray(Charsets.UTF_8)
+        val sig = ByteArray(64) { i -> (i * 3 + 11).toByte() }
+        val expectedB64 = SolanaTxUtils.encodeBase64(sig)
+
+        // Standard MWA signMessages format: message || signature64
+        val combinedPayload = message + sig
+        assertEquals(expectedB64, SolanaTxUtils.extractDetachedMessageSignatureBase64(combinedPayload, message))
+
+        // Direct detached 64-byte signature format
+        assertEquals(expectedB64, SolanaTxUtils.extractDetachedMessageSignatureBase64(sig, message))
+
+        // Rejects truncated or mismatched payloads
+        var threw = false
+        try {
+            SolanaTxUtils.extractDetachedMessageSignatureBase64(ByteArray(32), message)
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertEquals(true, threw)
+    }
 }

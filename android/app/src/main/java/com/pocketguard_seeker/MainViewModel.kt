@@ -54,6 +54,7 @@ data class AppUiState(
     val activeTab: MainTab = MainTab.SHIELD,
     val walletAddress: String? = null,
     val isWalletBusy: Boolean = false,
+    val isVerifyingOwnership: Boolean = false,
     val seekerProfile: SeekerProfile? = null,
     val isLoadingProfile: Boolean = false,
     val showWalletSheet: Boolean = false,
@@ -175,7 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSeekerProfile(pubkey: String) = viewModelScope.launch {
         _uiState.update { it.copy(isLoadingProfile = true) }
-        runCatching { PocketGuardApi.getSeekerProfile(pubkey) }
+        runCatching { PocketGuardApi.getSeekerProfile(appContext, pubkey) }
             .onSuccess { resp ->
                 store.setPriorityPollingSec(resp.profile.priorityPollingSec)
                 _uiState.update {
@@ -188,6 +189,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .onFailure {
                 _uiState.update { it.copy(isLoadingProfile = false) }
             }
+    }
+
+    fun verifyWalletOwnership(host: ComponentActivity) = host.lifecycleScope.launch {
+        val pubkey = _uiState.value.walletAddress ?: return@launch
+        if (_uiState.value.isVerifyingOwnership) return@launch
+        _uiState.update { it.copy(isVerifyingOwnership = true) }
+        try {
+            val challenge = PocketGuardApi.requestWalletChallenge(appContext, pubkey)
+            val signatureBase64 = wallet.signOwnershipMessage(host, pubkey, challenge.message)
+            PocketGuardApi.verifyWalletOwnership(appContext, challenge.challengeId, signatureBase64)
+            val refreshed = PocketGuardApi.getSeekerProfile(appContext, pubkey)
+            store.setPriorityPollingSec(refreshed.profile.priorityPollingSec)
+            val msg = if (refreshed.profile.priorityPollingSec <= 10) {
+                "✓ Wallet ownership verified · 10s priority polling active"
+            } else {
+                "✓ Wallet ownership verified via MWA (30s standard tier)"
+            }
+            _uiState.update {
+                it.copy(
+                    seekerProfile = refreshed.profile,
+                    toastMessage = msg,
+                )
+            }
+        } catch (e: SeekerConnectException) {
+            _uiState.update { it.copy(toastMessage = "MWA Sign: ${e.code}") }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(toastMessage = "Ownership verify failed: ${e.message}") }
+        } finally {
+            _uiState.update { it.copy(isVerifyingOwnership = false) }
+        }
     }
 
     fun toggleGuardService(enable: Boolean) {
@@ -332,15 +363,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         runCatching { PocketGuardApi.triggerTestDrill(appContext, mint, symbol, amount) }
             .onSuccess { alert ->
-                AlertBus.publishAlert(appContext, alert)
-                val posted = GuardNotifications.showDrainAlert(appContext, alert)
+                var deliveredViaSse = AlertBus.alerts.value.any {
+                    it.alertId == alert.alertId && it.deliverySource == "SSE"
+                }
+                if (!deliveredViaSse && AlertBus.streamState.value == StreamState.LIVE_SSE) {
+                    repeat(12) {
+                        delay(100)
+                        if (AlertBus.alerts.value.any { it.alertId == alert.alertId && it.deliverySource == "SSE" }) {
+                            deliveredViaSse = true
+                            return@repeat
+                        }
+                    }
+                }
+
+                val posted = if (deliveredViaSse) {
+                    true
+                } else {
+                    AlertBus.publishAlert(appContext, alert)
+                    GuardNotifications.showDrainAlert(appContext, alert)
+                }
                 _uiState.update {
                     it.copy(
                         isRunningDrill = false,
-                        drillBanner = if (posted) {
-                            "✓ Red alert fired (${alert.symbol}) · Swipe status bar or open Alerts tab to Emergency Exit."
-                        } else {
-                            "Alert logged in Alerts tab (${alert.symbol}) · Check notification settings for lock-screen alerts."
+                        drillBanner = when {
+                            deliveredViaSse ->
+                                "✓ Red alert delivered via LIVE SSE (${alert.symbol}) · Swipe status bar or open Alerts tab to Emergency Exit."
+                            posted ->
+                                "✓ Red alert fired (${alert.symbol}) · Swipe status bar or open Alerts tab to Emergency Exit."
+                            else ->
+                                "Alert logged in Alerts tab (${alert.symbol}) · Check notification settings for lock-screen alerts."
                         },
                     )
                 }

@@ -39,49 +39,51 @@ release:
     - purpose: screenshot
       uri: ./screenshots/01-shield-home.png
     - purpose: screenshot
+      uri: ./screenshots/10-wallet-mwa-verified.png
+    - purpose: screenshot
       uri: ./screenshots/03-token-detail.png
     - purpose: screenshot
       uri: ./screenshots/04-scan-audit.png
     - purpose: screenshot
       uri: ./screenshots/05-lockscreen-alert.png
     - purpose: screenshot
+      uri: ./screenshots/08-alerts-timeline.png
+    - purpose: screenshot
       uri: ./screenshots/07-mwa-exit-receipt.png
     - purpose: screenshot
       uri: ./screenshots/09-glance-widget.png
-    - purpose: screenshot
-      uri: ./screenshots/02-live-proof.png
   files:
     - purpose: install
       uri: ../app/build/outputs/apk/release/app-release.apk
   catalog:
     en-US:
       name: PocketGuard
-      short_description: Real-time Solana pool drain alerts, QR rug-scan & 1-tap MWA USDC exits.
+      short_description: Real-time Solana pool drain alerts, QR risk scans, and 1-tap MWA USDC exits.
       long_description: |
-        PocketGuard is a native Solana Seeker security shield powered by real-time CoinGecko API liquidity intelligence and Solana Mobile Wallet Adapter (MWA).
+        PocketGuard is a native Android app for Solana Seeker built with Kotlin, Jetpack Compose, and Mobile Wallet Adapter (MWA 2.2.1). It monitors Solana long-tail pools and $SKR using CoinGecko API on-chain data and triggers high-priority lock-screen alerts with direct Jupiter-to-USDC signing.
 
-        Key mobile-native features:
-        - Lock-Screen Liquidity Drain Shield: Persistent foreground SSE monitor fires high-priority alerts with haptic alarms and direct Emergency Exit to USDC actions via Jupiter + MWA.
-        - Seeker ($SKR) Native Guard & SGT Verification: Real Token-2022 Seeker Genesis Token (SGT) verification badge and pinned $SKR liquidity depth monitor.
-        - Scan Before You Buy: Zero-GMS CameraX + ZXing QR scanner and Android Share Sheet receiver for instant 4-point CoinGecko + Solana RPC risk audits (pool depth, Top-10 holder concentration, Mint/Freeze authorities, whale sell flow).
-        - Glance Home-Screen Widget: 4x2 live desktop shield showing SKR, SOL, JUP, and BONK health at a glance.
+        What it does on mobile:
+        - Lock-screen drain alerts: A foreground SSE monitor watches configured pool liquidity floors, 5-minute drawdowns, and whale sells, raising high-priority Android notifications with vibration and an Emergency Exit to USDC action.
+        - Seeker ($SKR) and SGT verification: Connects via MWA on solana:mainnet, verifies Ed25519 wallet ownership in-app via MWA signMessages, checks Token-2022 Seeker Genesis Token (SGT) and $SKR balances over Solana RPC, and unlocks 10-second priority polling for verified holders.
+        - Scan before you buy: CameraX + ZXing QR scanner and Android Share Sheet receiver run a 4-point CoinGecko and Solana RPC audit covering pool depth, Top-10 holder share, mint/freeze authorities, and recent sell flow.
+        - Home-screen Glance widget: 4x2 Android widget displaying live SKR, SOL, JUP, and BONK prices, pool liquidity depth, and active alert status.
 
         Market and pool telemetry: Data by CoinGecko API (https://www.coingecko.com/en/api).
-      new_in_version: Initial Seeker release with live SSE drain shield, CameraX QR risk audit, SGT verification, Glance widget, and MWA Safe Sign Mode.
-      saga_features: Native Seeker Genesis Token (SGT) Token-2022 Group verification, pinned $SKR shield, and Seed Vault / MWA hardware-backed emergency swap signing.
+      new_in_version: Added in-app MWA Ed25519 wallet ownership verification to unlock 10s SGT/$SKR priority polling, pool-level live threshold breach alerts with real Jupiter USDC quotes over SSE, server-side rule and ownership persistence, clearer Pool Depth vs. 4-Point Audit labels, and live pool liquidity readouts on the 4x2 Glance widget.
+      saga_features: Token-2022 Seeker Genesis Token (SGT) verification with MWA Ed25519 ownership proof, pinned $SKR pool monitor, and MWA hardware-backed emergency swap signing.
   android_details:
     locales:
       - en-US
     min_sdk: 26
-    version_code: 1
-    version: 1.0.0
+    version_code: 2
+    version: 1.1.0
     cert_fingerprint: "" # Populated from release keystore SHA-256
 
 solana_mobile_dapp_publisher_portal:
   google_store_package: ""
   testing_instructions: |
-    1. Install PocketGuard alongside any MWA-compatible wallet (or Solana Mobile Fake Wallet on emulator).
-    2. Tap "Connect MWA" in the top bar to verify wallet connection and live SGT / $SKR RPC profile.
-    3. Tap "Run Lock-Screen Drain Drill" to trigger a live-quoted CoinGecko + Jupiter high-priority notification with vibration.
-    4. Tap "Emergency Exit to USDC" from the notification or Alerts tab; on 0-balance test wallets Safe Sign Mode signs the unsigned transaction via MWA and produces a Verified MWA Exit Receipt.
-    5. Open the Scan tab to test QR / paste / Share Sheet audits, and add the 4x2 PocketGuard Shield widget to the Android home screen.
+    1. Install PocketGuard alongside any MWA-compatible wallet (or Solana Mobile Fake Wallet on an emulator) and allow notifications.
+    2. Tap "Connect MWA" in the top bar, then tap the connected wallet badge and run "Verify Ownership via MWA" to sign the Ed25519 ownership challenge and check SGT / $SKR priority polling status.
+    3. Tap "Run Lock-Screen Drain Drill" for an instant live-quoted TEST DRILL notification, or open "Set $SKR Guard" and set the liquidity floor above the current depth to verify a real non-drill threshold alert arriving over SSE.
+    4. Tap "Emergency Exit to USDC" from the notification or Alerts tab. On funded wallets with a live Jupiter route you can broadcast via Sign & Send Swap; on 0-balance test wallets Safe Sign Mode signs the unsigned transaction via MWA without broadcasting and shows a Verified MWA Exit Receipt.
+    5. Open the Scan tab to test QR, paste, or Share Sheet audits, and pin the 4x2 PocketGuard Shield widget to the Android home screen.

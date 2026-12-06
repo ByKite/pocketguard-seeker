@@ -9,6 +9,9 @@ services:
       - PORT=8441
       - HOST=0.0.0.0
       - PUBLIC_BASE_URL=https://pocketguard.thecode.blog
+      - STATE_FILE=/app/data/guard-state.json
+    volumes:
+      - ./data:/app/data
     ports:
       - "127.0.0.1:8441:8441"
     healthcheck:

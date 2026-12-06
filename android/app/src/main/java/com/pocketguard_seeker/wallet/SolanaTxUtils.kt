@@ -1,10 +1,32 @@
 package com.pocketguard_seeker.wallet
 
-import android.util.Base64
 import com.funkatronics.encoders.Base58
+import java.util.Base64
 
 object SolanaTxUtils {
-    fun decodeBase64(b64: String): ByteArray = Base64.decode(b64, Base64.DEFAULT)
+    fun decodeBase64(b64: String): ByteArray = Base64.getDecoder().decode(b64.trim())
+
+    fun encodeBase64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    /**
+     * Extracts the detached 64-byte Ed25519 signature from an MWA signMessages payload.
+     * Supports both standard MWA `message || signature64` payloads and wallets returning
+     * raw detached 64-byte signatures directly.
+     */
+    fun extractDetachedMessageSignatureBase64(signedPayload: ByteArray, messageBytes: ByteArray): String {
+        val signature64 = when {
+            signedPayload.size == 64 -> signedPayload
+            messageBytes.isNotEmpty() &&
+                signedPayload.size >= messageBytes.size + 64 &&
+                signedPayload.copyOfRange(0, messageBytes.size).contentEquals(messageBytes) -> {
+                signedPayload.copyOfRange(signedPayload.size - 64, signedPayload.size)
+            }
+            else -> throw IllegalArgumentException(
+                "Invalid MWA signed message payload (${signedPayload.size} bytes for ${messageBytes.size}-byte challenge)"
+            )
+        }
+        return encodeBase64(signature64)
+    }
 
     /**
      * Extracts the first 64-byte Ed25519 signature from a serialized signed Solana transaction

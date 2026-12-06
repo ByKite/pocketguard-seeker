@@ -43,6 +43,24 @@ class PocketGuardWallet(application: Application) {
     suspend fun disconnect() = seekerConnect.disconnect()
 
     /**
+     * Signs an off-chain ownership verification challenge via MWA signMessages
+     * and returns the Base64-encoded 64-byte Ed25519 signature for server verification.
+     */
+    suspend fun signOwnershipMessage(
+        host: ComponentActivity,
+        pubkey: String,
+        message: String,
+    ): String {
+        val messageBytes = message.toByteArray(Charsets.UTF_8)
+        val signedPayload = seekerConnect.signMessages(
+            host,
+            listOf(pubkey),
+            listOf(messageBytes),
+        ).single()
+        return SolanaTxUtils.extractDetachedMessageSignatureBase64(signedPayload, messageBytes)
+    }
+
+    /**
      * Broadcasts the real Jupiter Versioned Swap to Solana Mainnet via MWA signAndSendTransactions.
      */
     suspend fun signAndSendSwap(

@@ -274,6 +274,12 @@ object PocketGuardJsonParser {
         )
     }
 
+    fun parseWalletChallenge(root: JSONObject): WalletChallengeResponse = WalletChallengeResponse(
+        challengeId = root.getString("challengeId"),
+        message = root.getString("message"),
+        expiresAt = root.optString("expiresAt", ""),
+    )
+
     fun parseRule(r: JSONObject): GuardRule = GuardRule(
         id = r.optString("id", ""),
         deviceId = r.optString("deviceId", ""),
@@ -287,7 +293,7 @@ object PocketGuardJsonParser {
         updatedAt = r.optString("updatedAt", ""),
     )
 
-    fun parseAlert(o: JSONObject): GuardAlert {
+    fun parseAlert(o: JSONObject, deliverySource: String? = null): GuardAlert {
         val m = o.optJSONObject("metrics") ?: JSONObject()
         val act = o.optJSONObject("action") ?: JSONObject()
         return GuardAlert(
@@ -299,6 +305,7 @@ object PocketGuardJsonParser {
             severity = RiskGrade.parse(o.optString("severity", "CRITICAL")),
             type = o.optString("type", "LIQUIDITY_DRAIN"),
             tokenMint = o.optString("tokenMint", PocketGuardConstants.SKR_MINT),
+            poolAddress = o.optNullableString("poolAddress"),
             symbol = o.optString("symbol", "SKR"),
             pairLabel = o.optString("pairLabel", ""),
             title = o.optString("title", "Liquidity Drain Alert"),
@@ -306,9 +313,13 @@ object PocketGuardJsonParser {
             metrics = AlertMetrics(
                 livePriceUsd = m.optDouble("livePriceUsd", 0.0).safeDouble(),
                 liveLiquidityUsd = m.optDouble("liveLiquidityUsd", 0.0).safeDouble(),
-                simulatedDropPct = m.optDouble("simulatedDropPct", m.optDouble("dropPct", 0.0)).safeDouble(),
-                quoteOutUsdc = m.optDouble("quoteOutUsdc", 0.0).safeDouble(),
-                priceImpactPct = m.optDouble("priceImpactPct", 0.0).safeDouble(),
+                simulatedDropPct = m.optNullableDouble("simulatedDropPct") ?: m.optNullableDouble("dropPct"),
+                change5mPct = m.optNullableDouble("change5mPct"),
+                liqDropPct = m.optNullableDouble("liqDropPct"),
+                thresholdLiquidityUsd = m.optNullableDouble("thresholdLiquidityUsd"),
+                whaleSellUsd = m.optNullableDouble("whaleSellUsd"),
+                quoteOutUsdc = m.optNullableDouble("quoteOutUsdc"),
+                priceImpactPct = m.optNullableDouble("priceImpactPct"),
             ),
             action = AlertAction(
                 type = act.optString("type", "EMERGENCY_EXIT_USDC"),
@@ -317,6 +328,7 @@ object PocketGuardJsonParser {
                 amountAtomic = act.optString("amountAtomic", "100000000"),
                 slippageBps = act.optInt("slippageBps", 150),
             ),
+            deliverySource = deliverySource ?: o.optNullableString("deliverySource") ?: "LIVE",
         )
     }
 
@@ -543,8 +555,33 @@ object PocketGuardApi {
         }
     }
 
-    suspend fun getSeekerProfile(pubkey: String): SeekerProfileResponse =
-        PocketGuardJsonParser.parseSeekerProfile(getJson("/api/v1/wallet/$pubkey/seeker-profile"))
+    suspend fun getSeekerProfile(context: Context, pubkey: String): SeekerProfileResponse =
+        withDeviceAuth(context) { creds ->
+            PocketGuardJsonParser.parseSeekerProfile(
+                getJson("/api/v1/wallet/$pubkey/seeker-profile", creds.deviceToken)
+            )
+        }
+
+    suspend fun requestWalletChallenge(context: Context, pubkey: String): WalletChallengeResponse =
+        withDeviceAuth(context) { creds ->
+            val body = JSONObject().put("pubkey", pubkey)
+            PocketGuardJsonParser.parseWalletChallenge(
+                postJson("/api/v1/wallet/challenge", body, creds.deviceToken)
+            )
+        }
+
+    suspend fun verifyWalletOwnership(
+        context: Context,
+        challengeId: String,
+        signatureBase64: String,
+    ): Boolean = withDeviceAuth(context) { creds ->
+        val body = JSONObject().apply {
+            put("challengeId", challengeId)
+            put("signatureBase64", signatureBase64)
+        }
+        val root = postJson("/api/v1/wallet/verify-ownership", body, creds.deviceToken)
+        root.optBoolean("ok", true)
+    }
 
     suspend fun getGuardRules(context: Context): List<GuardRule> = withDeviceAuth(context) { creds ->
         val q = URLEncoder.encode(creds.deviceId, "UTF-8")
@@ -592,7 +629,7 @@ object PocketGuardApi {
         val arr = root.optJSONArray("alerts") ?: JSONArray()
         buildList {
             for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { add(PocketGuardJsonParser.parseAlert(it)) }
+                arr.optJSONObject(i)?.let { add(PocketGuardJsonParser.parseAlert(it, deliverySource = "POLL")) }
             }
         }
     }
@@ -610,7 +647,7 @@ object PocketGuardApi {
             put("amountAtomic", amountAtomic)
         }
         val root = postJson("/api/v1/guard/test-drill", body, creds.deviceToken)
-        PocketGuardJsonParser.parseAlert(root.getJSONObject("alert"))
+        PocketGuardJsonParser.parseAlert(root.getJSONObject("alert"), deliverySource = "DRILL_HTTP")
     }
 
     suspend fun getEmergencyExitQuote(
@@ -705,7 +742,7 @@ object PocketGuardApi {
                                     runCatching {
                                         val json = JSONObject(payload)
                                         val alertObj = json.optJSONObject("alert") ?: json
-                                        onAlert(PocketGuardJsonParser.parseAlert(alertObj))
+                                        onAlert(PocketGuardJsonParser.parseAlert(alertObj, deliverySource = "SSE"))
                                     }
                                 }
                                 eventType = "message"

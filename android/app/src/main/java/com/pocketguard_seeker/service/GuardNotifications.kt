@@ -21,6 +21,8 @@ import com.pocketguard_seeker.R
 import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.GuardAlert
 import com.pocketguard_seeker.data.PocketGuardConstants
+import com.pocketguard_seeker.wallet.SolanaTxUtils
+import java.util.Locale
 
 object GuardNotifications {
     const val CHANNEL_SERVICE = "pocketguard_service"
@@ -137,17 +139,32 @@ object GuardNotifications {
         )
 
         val liq = Formatters.formatCompactUsd(alert.metrics.liveLiquidityUsd)
-        val usdcEst = String.format(java.util.Locale.US, "$%.2f", alert.metrics.quoteOutUsdc)
-        val drop = Formatters.formatPct(alert.metrics.simulatedDropPct)
-        val compactTitle = if (alert.isTestDrill) {
-            "[DRILL] ${alert.symbol} Drain ($drop)"
+        val usdcEst = alert.metrics.quoteOutUsdc
+            ?.takeIf { it > 0.0 }
+            ?.let { String.format(Locale.US, "$%.2f", it) }
+        val compactTitle = when {
+            alert.isTestDrill -> {
+                val drop = Formatters.formatPct(alert.metrics.simulatedDropPct ?: alert.metrics.change5mPct ?: -18.4)
+                "[DRILL] ${alert.symbol} Drain ($drop)"
+            }
+            alert.title.isNotBlank() -> alert.title
+            else -> "${alert.symbol} Liquidity Guard Alert"
+        }
+        val compactSubtitle = if (usdcEst != null) {
+            "Depth $liq · Est. $usdcEst USDC via Jupiter"
         } else {
-            "${alert.symbol} Liquidity Drain ($drop)"
+            "Depth $liq · Tap Emergency Exit for live Jupiter quote"
+        }
+        val poolProvenance = buildString {
+            alert.poolAddress?.takeIf { it.isNotBlank() }?.let {
+                append("Pool ${SolanaTxUtils.truncateAddress(it, 4, 4)} · ")
+            }
+            append("ID ${alert.alertId}")
         }
         val summaryLine = buildString {
-            append(alert.body.ifBlank { "Pool depth $liq · Est. exit $usdcEst USDC via Jupiter." })
+            append(alert.body.ifBlank { compactSubtitle })
             append("\n")
-            append(PocketGuardConstants.ATTRIBUTION_TEXT)
+            append("$poolProvenance · ${PocketGuardConstants.ATTRIBUTION_TEXT}")
         }
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
@@ -155,11 +172,11 @@ object GuardNotifications {
             .setColor(0xFFEF4444.toInt())
             .setColorized(true)
             .setContentTitle(compactTitle)
-            .setContentText("Depth $liq · Est. $usdcEst USDC via Jupiter")
+            .setContentText(compactSubtitle)
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText(summaryLine)
-                    .setSummaryText(if (alert.isTestDrill) "TEST DRILL · ${alert.symbol}" else "DRAIN ALERT · ${alert.symbol}")
+                    .setSummaryText(if (alert.isTestDrill) "TEST DRILL · ${alert.symbol}" else "LIVE GUARD · ${alert.symbol}")
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)

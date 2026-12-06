@@ -50,6 +50,7 @@ import com.pocketguard_seeker.ui.components.StatusTag
 import com.pocketguard_seeker.ui.theme.MonoCodeStyle
 import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.TabularNumberStyle
+import com.pocketguard_seeker.wallet.SolanaTxUtils
 import java.util.Locale
 
 @Composable
@@ -242,6 +243,11 @@ private fun AlertTimelineCard(
                 StatusTag(label = alert.severity.name, color = accent)
                 if (alert.isTestDrill) {
                     StatusTag(label = "TEST DRILL", color = PgColors.WatchAmber)
+                } else {
+                    StatusTag(label = "LIVE RULE", color = PgColors.CriticalRed)
+                }
+                if (alert.deliverySource == "SSE") {
+                    StatusTag(label = "LIVE SSE", color = PgColors.SeekerMint)
                 }
                 Text(alert.symbol, style = MonoCodeStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary))
             }
@@ -265,7 +271,45 @@ private fun AlertTimelineCard(
             )
         }
 
-        // Metrics strip
+        val provenanceLine = buildString {
+            alert.poolAddress?.takeIf { it.isNotBlank() }?.let {
+                append("Pool ${SolanaTxUtils.truncateAddress(it, 4, 4)} · ")
+            }
+            append("ID ${alert.alertId}")
+        }
+        Text(
+            text = provenanceLine,
+            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        // Metrics strip (context-aware for liquidity floor, whale sell, drawdown, or drill)
+        val (midLabel, midValue, midColor) = when (alert.type) {
+            "LIQUIDITY_THRESHOLD_BREACH" -> Triple(
+                "FLOOR",
+                alert.metrics.thresholdLiquidityUsd?.let { Formatters.formatCompactUsd(it) } ?: "--",
+                PgColors.WatchAmber,
+            )
+            "WHALE_SELL_BREACH" -> Triple(
+                "WHALE SELL",
+                alert.metrics.whaleSellUsd?.let { Formatters.formatCompactUsd(it) } ?: "--",
+                PgColors.CriticalRed,
+            )
+            else -> {
+                val pct = alert.metrics.simulatedDropPct ?: alert.metrics.change5mPct
+                Triple(
+                    if (alert.isTestDrill) "SIM 5M DRAIN" else "5M CHANGE",
+                    pct?.let { Formatters.formatPct(it) } ?: "--",
+                    PgColors.CriticalRed,
+                )
+            }
+        }
+        val quoteLabel = alert.metrics.quoteOutUsdc
+            ?.takeIf { it > 0.0 }
+            ?.let { String.format(Locale.US, "$%.2f USDC", it) }
+            ?: "Live on tap"
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -276,8 +320,8 @@ private fun AlertTimelineCard(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             AlertStat("POOL DEPTH", Formatters.formatCompactUsd(alert.metrics.liveLiquidityUsd))
-            AlertStat("5M DRAIN", Formatters.formatPct(alert.metrics.simulatedDropPct), PgColors.CriticalRed)
-            AlertStat("JUPITER EST.", String.format(Locale.US, "$%.2f USDC", alert.metrics.quoteOutUsdc), PgColors.SafeGreen)
+            AlertStat(midLabel, midValue, midColor)
+            AlertStat("JUPITER EST.", quoteLabel, PgColors.SafeGreen)
         }
 
         Button(

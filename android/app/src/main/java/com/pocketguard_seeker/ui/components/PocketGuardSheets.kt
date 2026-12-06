@@ -199,6 +199,8 @@ fun WalletProfileSheet(
     walletAddress: String,
     profile: SeekerProfile?,
     isLoading: Boolean,
+    isVerifyingOwnership: Boolean,
+    onVerifyOwnership: () -> Unit,
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
@@ -263,12 +265,16 @@ fun WalletProfileSheet(
                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
             }
 
-            // SGT Verification Block
+            // SGT & MWA Ownership Verification Block
             val verifiedTier = profile?.takeUnless { it.isRpcVerificationUnavailable }?.tier
-            val isSgt = verifiedTier != null && verifiedTier != "UNVERIFIED" && profile?.isSeekerGenesisHolder == true
-            val tierColor = when (verifiedTier) {
-                "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
-                "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
+            val isSgt = verifiedTier != null && verifiedTier != "UNVERIFIED" && profile.isSeekerGenesisHolder == true
+            val isOwned = profile?.ownershipVerified == true
+            val isPriorityActive = isOwned && profile.priorityPollingSec <= 10
+            val tierColor = when {
+                isPriorityActive -> PgColors.SeekerMint
+                verifiedTier == "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
+                verifiedTier == "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
+                isOwned -> PgColors.SafeGreen
                 else -> PgColors.WatchAmber
             }
             Column(
@@ -278,7 +284,7 @@ fun WalletProfileSheet(
                     .background(PgColors.BgCanvas)
                     .border(1.dp, tierColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -296,16 +302,18 @@ fun WalletProfileSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = if (isSgt) "SEEKER PRIORITY SHIELD" else "SGT ON-CHAIN CHECK",
+                            text = if (isPriorityActive) "10S PRIORITY SHIELD" else "SGT & MWA OWNERSHIP",
                             style = MaterialTheme.typography.titleSmall.copy(color = tierColor, fontWeight = FontWeight.Bold),
                         )
                     }
                     StatusTag(
-                        label = when (verifiedTier) {
-                            "SEEKER_GENESIS_PRIORITY" -> "SGT VERIFIED"
-                            "SKR_HOLDER_PRIORITY" -> "SKR HOLDER"
-                            null, "UNVERIFIED" -> "UNVERIFIED"
-                            else -> "STANDARD"
+                        label = when {
+                            isPriorityActive -> "MWA VERIFIED · 10S"
+                            isOwned -> "MWA VERIFIED · 30S"
+                            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> "SGT · SIGN TO UNLOCK"
+                            verifiedTier == "SKR_HOLDER_PRIORITY" -> "SKR · SIGN TO UNLOCK"
+                            verifiedTier == null || verifiedTier == "UNVERIFIED" -> "UNVERIFIED"
+                            else -> "READ-ONLY"
                         },
                         color = tierColor,
                     )
@@ -313,10 +321,12 @@ fun WalletProfileSheet(
                 Text(
                     text = when {
                         profile == null -> if (isLoading) "Checking SGT on Solana Mainnet…" else "SGT verification unavailable"
-                        profile.isRpcVerificationUnavailable -> "RPC Degraded · Unverified"
-                        verifiedTier == "UNVERIFIED" -> "SGT verification unavailable"
-                        isSgt -> "Verified Seeker Genesis Token (Token-2022 Group) holder. Priority alert polling (${profile.priorityPollingSec}s) enabled."
-                        else -> "Verified on Solana Mainnet RPC: 0 Token-2022 SGT NFTs found in Group ${SolanaTxUtils.truncateAddress(profile.sgtGroupAddress, 6, 4)}. Standard guard (${profile.priorityPollingSec}s) active."
+                        profile.isRpcVerificationUnavailable -> "RPC Degraded · On-chain SGT status unavailable"
+                        isPriorityActive -> "Ed25519 wallet ownership verified via MWA for this device. Priority 10s liquidity polling is active."
+                        isOwned -> "Ed25519 wallet ownership verified via MWA. 0 Token-2022 SGT NFTs and 0 \$SKR found — standard 30s polling active."
+                        isSgt -> "Seeker Genesis Token (Token-2022 Group) detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling on this device."
+                        verifiedTier == "SKR_HOLDER_PRIORITY" -> "\$SKR balance detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling on this device."
+                        else -> "Read-only RPC check: 0 SGT NFTs found in Group ${SolanaTxUtils.truncateAddress(profile.sgtGroupAddress, 6, 4)}. Verify wallet ownership via MWA to bind this device."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = PgColors.TextSecondary,
@@ -325,6 +335,33 @@ fun WalletProfileSheet(
                     text = "SGT Group: ${profile?.sgtGroupAddress ?: PocketGuardConstants.SGT_GROUP_ADDRESS}",
                     style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
                 )
+
+                if (!isOwned) {
+                    Button(
+                        onClick = onVerifyOwnership,
+                        enabled = !isVerifyingOwnership,
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PgColors.SeekerMint,
+                            contentColor = PgColors.BgCanvas,
+                        ),
+                    ) {
+                        if (isVerifyingOwnership) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = PgColors.BgCanvas,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Signing MWA Challenge…", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Verify Ownership via MWA", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
 
             // Balances Row

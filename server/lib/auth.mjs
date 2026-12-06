@@ -1,6 +1,8 @@
 // Stateless HMAC-SHA256 device authentication & Ed25519 MWA wallet ownership verification.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 
 const TOKEN_PREFIX = 'pgv1';
@@ -14,6 +16,49 @@ const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const fallbackProcessSecret = crypto.randomBytes(32).toString('hex');
 const challenges = new Map();
 const verifiedWalletByDevice = new Map();
+
+function getAuthStatePath() {
+  const raw = (process.env.STATE_FILE || '').trim();
+  if (!raw) return null;
+  return path.join(path.dirname(raw), 'verified-wallets.json');
+}
+
+function persistVerifiedWallets() {
+  const filePath = getAuthStatePath();
+  if (!filePath) return;
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const payload = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      verifiedWalletByDevice: Object.fromEntries(verifiedWalletByDevice.entries()),
+    };
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
+export function loadAuthStateFromDisk() {
+  const filePath = getAuthStatePath();
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    verifiedWalletByDevice.clear();
+    if (parsed?.verifiedWalletByDevice && typeof parsed.verifiedWalletByDevice === 'object') {
+      for (const [deviceId, binding] of Object.entries(parsed.verifiedWalletByDevice)) {
+        if (binding && typeof binding.pubkey === 'string') {
+          verifiedWalletByDevice.set(deviceId, binding);
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function getSigningSecret() {
   const explicit = (process.env.DEVICE_TOKEN_SECRET || '').trim();
@@ -163,6 +208,7 @@ export function completeWalletChallenge({ deviceId, challengeId, signatureBase64
     verifiedAt: new Date().toISOString(),
   };
   verifiedWalletByDevice.set(deviceId, binding);
+  persistVerifiedWallets();
   return { ok: true, binding };
 }
 
