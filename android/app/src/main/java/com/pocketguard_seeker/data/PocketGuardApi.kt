@@ -91,7 +91,8 @@ object PocketGuardJsonParser {
 
     fun parseAuditResponse(root: JSONObject): AuditResponse {
         val a = root.getJSONObject("audit")
-        val auth = a.optJSONObject("authorities") ?: JSONObject()
+        val authRaw = a.optJSONObject("authorities")
+        val auth = authRaw ?: JSONObject()
         val holdersObj = a.optJSONObject("holders") ?: JSONObject()
         val topArr = holdersObj.optJSONArray("topHolders") ?: JSONArray()
         val topHolders = buildList {
@@ -155,28 +156,48 @@ object PocketGuardJsonParser {
             primaryPool = primaryPool,
             poolsCount = a.optInt("poolsCount", 1),
             authorities = TokenAuthorities(
+                available = authRaw != null,
                 mintAuthority = auth.optNullableString("mintAuthority"),
                 freezeAuthority = auth.optNullableString("freezeAuthority"),
                 isMintRevoked = auth.optBoolean("isMintRevoked", false),
                 isFreezeRevoked = auth.optBoolean("isFreezeRevoked", false),
                 tokenProgram = auth.optString("tokenProgram", "SPL Token"),
             ),
-            holders = TokenHolders(
-                top1Pct = holdersObj.optDouble("top1Pct", 0.0).safeDouble(),
-                top10Pct = holdersObj.optDouble("top10Pct", 0.0).safeDouble(),
-                sampleSize = holdersObj.optInt("sampleSize", topHolders.size),
-                topHolders = topHolders,
-            ),
-            flow = TokenFlow(
-                recentBuys = flowObj.optInt("recentBuys", 0),
-                recentSells = flowObj.optInt("recentSells", 0),
-                recentBuyVolUsd = flowObj.optDouble("recentBuyVolUsd", 0.0).safeDouble(),
-                recentSellVolUsd = flowObj.optDouble("recentSellVolUsd", 0.0).safeDouble(),
-                sellVolumeRatio = flowObj.optDouble("sellVolumeRatio", 0.5).safeDouble(),
-                largestSellUsd = flowObj.optDouble("largestSellUsd", 0.0).safeDouble(),
-                largestSellToLiqPct = flowObj.optDouble("largestSellToLiqPct", 0.0).safeDouble(),
-                whaleSells = whaleSells,
-            ),
+            holders = run {
+                val top1 = holdersObj.optNullableDouble("top1Pct")
+                val top10 = holdersObj.optNullableDouble("top10Pct")
+                val holdersAvailable = if (holdersObj.has("available")) {
+                    holdersObj.optBoolean("available", false)
+                } else {
+                    top10 != null || topHolders.isNotEmpty()
+                }
+                TokenHolders(
+                    available = holdersAvailable,
+                    top1Pct = top1,
+                    top10Pct = top10,
+                    sampleSize = holdersObj.optInt("sampleSize", topHolders.size),
+                    topHolders = topHolders,
+                )
+            },
+            flow = run {
+                val sellRatio = flowObj.optNullableDouble("sellVolumeRatio")
+                val flowAvailable = if (flowObj.has("available")) {
+                    flowObj.optBoolean("available", false)
+                } else {
+                    sellRatio != null
+                }
+                TokenFlow(
+                    available = flowAvailable,
+                    recentBuys = flowObj.optInt("recentBuys", 0),
+                    recentSells = flowObj.optInt("recentSells", 0),
+                    recentBuyVolUsd = flowObj.optDouble("recentBuyVolUsd", 0.0).safeDouble(),
+                    recentSellVolUsd = flowObj.optDouble("recentSellVolUsd", 0.0).safeDouble(),
+                    sellVolumeRatio = sellRatio,
+                    largestSellUsd = flowObj.optDouble("largestSellUsd", 0.0).safeDouble(),
+                    largestSellToLiqPct = flowObj.optDouble("largestSellToLiqPct", 0.0).safeDouble(),
+                    whaleSells = whaleSells,
+                )
+            },
             riskScore = a.optInt("riskScore", 50),
             riskGrade = RiskGrade.parse(a.optNullableString("riskGrade")),
             recommendedAction = a.optString("recommendedAction", ""),

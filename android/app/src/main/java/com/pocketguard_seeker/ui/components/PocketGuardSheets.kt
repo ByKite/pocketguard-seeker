@@ -531,6 +531,8 @@ fun ThresholdConfigSheet(
                     }
                 }
             }
+
+            CoinGeckoAttributionBar()
         }
     }
 }

@@ -222,12 +222,13 @@ export async function fetchPoolTrades(poolAddress) {
   );
 }
 
-export async function fetchPoolOhlcv(poolAddress, timeframe = 'minute', aggregate = 5, limit = 48) {
+export async function fetchPoolOhlcv(poolAddress, timeframe = 'minute', aggregate = 5, limit = 48, token = 'base') {
   const tf = ['minute', 'hour', 'day'].includes(timeframe) ? timeframe : 'minute';
   const agg = Math.max(1, Math.min(60, Number(aggregate) || 5));
   const lim = Math.max(6, Math.min(120, Number(limit) || 48));
+  const tokenParam = token === 'quote' ? 'quote' : 'base';
   return cgFetch(
-    `/onchain/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${tf}?aggregate=${agg}&limit=${lim}&currency=usd`,
+    `/onchain/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${tf}?aggregate=${agg}&limit=${lim}&currency=usd&token=${tokenParam}`,
     { ttlMs: 30000 },
   );
 }
@@ -468,6 +469,7 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
       sellVolumeRatio: null,
       largestSellUsd: 0,
       largestSell: null,
+      allSells: [],
       whaleSells: [],
     };
   }
@@ -481,6 +483,7 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
   let recentSellVolUsd = 0;
   let largestSellUsd = 0;
   let largestSell = null;
+  const allSells = [];
   const whaleSells = [];
 
   for (const t of tradeList.slice(0, 60)) {
@@ -499,6 +502,7 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
             : toNum(a.price_from_in_usd || a.price_to_in_usd),
         timestamp: a.block_timestamp || null,
       };
+      allSells.push(entry);
       if (vol > largestSellUsd) {
         largestSellUsd = vol;
         largestSell = entry;
@@ -514,6 +518,7 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
 
   const totalRecentVol = recentBuyVolUsd + recentSellVolUsd;
   const sellVolumeRatio = totalRecentVol > 0 ? Number((recentSellVolUsd / totalRecentVol).toFixed(3)) : null;
+  const sortedWhaleSells = [...whaleSells].sort((a, b) => b.volumeUsd - a.volumeUsd);
 
   return {
     available: true,
@@ -525,7 +530,8 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
     sellVolumeRatio,
     largestSellUsd: Number(largestSellUsd.toFixed(2)),
     largestSell,
-    whaleSells: whaleSells.slice(0, 10),
+    allSells,
+    whaleSells: sortedWhaleSells.slice(0, 10),
   };
 }
 

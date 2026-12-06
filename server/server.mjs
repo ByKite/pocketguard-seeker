@@ -462,7 +462,7 @@ export function createApp() {
         return c.json({ error: 'No active Solana pool found for this token' }, 404);
       }
       const { tokenSide } = resolveTargetTokenPriceUsd(topPool, mint);
-      const ohlcvRes = await fetchPoolOhlcv(poolAddress, timeframe, aggregate, limit);
+      const ohlcvRes = await fetchPoolOhlcv(poolAddress, timeframe, aggregate, limit, tokenSide);
       const rawList = ohlcvRes.data?.data?.attributes?.ohlcv_list || [];
       const candles = rawList
         .map(([ts, o, h, l, cl, v]) => ({

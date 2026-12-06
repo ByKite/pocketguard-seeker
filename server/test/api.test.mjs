@@ -349,9 +349,20 @@ test('P1-3: Monitor rotates across >12 mints and enforces maxWhaleSellUsd on tar
 
   const mockFetchTrades = async (poolAddr) => {
     if (poolAddr === `pool_${whaleMint.slice(0, 8)}`) {
+      // Prepend 14 small sells before the actual whale sell to verify monitor never misses sells past index 10
+      const smallSells = Array.from({ length: 14 }, (_, idx) => ({
+        attributes: {
+          kind: 'buy',
+          volume_in_usd: String(50 + idx * 10),
+          tx_hash: `tx_small_sell_${idx}`,
+          tx_from_address: 'RetailWallet111',
+          block_timestamp: new Date().toISOString(),
+        },
+      }));
       return {
         data: {
           data: [
+            ...smallSells,
             {
               attributes: {
                 // Buying base (SOL) in SOL/WHALETK pool means SELLING quote (WHALETK)
@@ -577,6 +588,16 @@ test('Live integration: /favicon.ico, /api/health, /watchlist/featured, /token/S
   assert.ok(auditBody.audit.liquidityUsd > 0);
   assert.ok(auditBody.audit.holders.topHolders.length > 0);
   assert.ok(auditBody.audit.authorities && typeof auditBody.audit.authorities.isFreezeRevoked === 'boolean');
+
+  const ohlcvRes = await app.request(`/api/v1/token/${KNOWN_MINTS.SKR}/ohlcv?timeframe=minute&aggregate=5&limit=12`);
+  assert.equal(ohlcvRes.status, 200);
+  const ohlcvBody = await ohlcvRes.json();
+  assert.ok(Array.isArray(ohlcvBody.candles) && ohlcvBody.candles.length > 0);
+  assert.ok(['base', 'quote'].includes(ohlcvBody.tokenSide));
+  assert.ok(
+    ohlcvBody.meta.proofs.some((p) => p.endpoint.includes(`token=${ohlcvBody.tokenSide}`)),
+    'OHLCV request must explicitly pass token=base|quote matching target side',
+  );
 
   const widgetRes = await app.request('/api/v1/widget/summary');
   assert.equal(widgetRes.status, 200);

@@ -259,7 +259,9 @@ fun TokenDetailScreen(
                         ) {
                             Text("TOP HOLDERS (ON-CHAIN)", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
                             Text(
-                                "Top 10: ${String.format(Locale.US, "%.1f%%", audit.holders.top10Pct)}",
+                                audit.holders.top10Pct?.let {
+                                    "Top 10: ${String.format(Locale.US, "%.1f%%", it)}"
+                                } ?: "Top 10: --",
                                 style = MonoCodeStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
                             )
                         }
@@ -348,37 +350,61 @@ fun AuditDimensionsGrid(audit: TokenAudit) {
                 },
                 modifier = Modifier.weight(1f),
             )
+            val top10Pct = audit.holders.top10Pct
+            val holdersAvailable = audit.holders.available && top10Pct != null
             DimensionTile(
                 title = "TOP-10 HOLDERS",
-                value = String.format(Locale.US, "%.1f%%", audit.holders.top10Pct),
-                sub = "Top 1: ${String.format(Locale.US, "%.1f%%", audit.holders.top1Pct)}",
+                value = if (holdersAvailable) String.format(Locale.US, "%.1f%%", top10Pct) else "Unavailable",
+                sub = if (holdersAvailable) {
+                    "Top 1: ${audit.holders.top1Pct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--"}"
+                } else {
+                    "Holder distribution unverified"
+                },
                 grade = when {
-                    audit.holders.top10Pct <= 35.0 -> RiskGrade.SAFE
-                    audit.holders.top10Pct <= 65.0 -> RiskGrade.WATCH
+                    !holdersAvailable -> RiskGrade.UNKNOWN
+                    top10Pct <= 35.0 -> RiskGrade.SAFE
+                    top10Pct <= 65.0 -> RiskGrade.WATCH
                     else -> RiskGrade.CRITICAL
                 },
                 modifier = Modifier.weight(1f),
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val authAvailable = audit.authorities.available
             val authGrade = when {
+                !authAvailable -> RiskGrade.UNKNOWN
                 audit.authorities.isMintRevoked && audit.authorities.isFreezeRevoked -> RiskGrade.SAFE
                 audit.authorities.isFreezeRevoked -> RiskGrade.WATCH
                 else -> RiskGrade.CRITICAL
             }
             DimensionTile(
                 title = "SOLANA RPC AUTH",
-                value = (if (audit.authorities.isFreezeRevoked) "Freeze Off" else "Freeze ON"),
-                sub = (if (audit.authorities.isMintRevoked) "Mint Revoked" else "Mint Active") + " · ${audit.authorities.tokenProgram}",
+                value = when {
+                    !authAvailable -> "Unverified"
+                    audit.authorities.isFreezeRevoked -> "Freeze Off"
+                    else -> "Freeze ON"
+                },
+                sub = if (authAvailable) {
+                    (if (audit.authorities.isMintRevoked) "Mint Revoked" else "Mint Active") + " · ${audit.authorities.tokenProgram}"
+                } else {
+                    "Solana RPC authority check unavailable"
+                },
                 grade = authGrade,
                 modifier = Modifier.weight(1f),
             )
-            val sellPct = (audit.flow.sellVolumeRatio * 100.0)
+            val sellRatio = audit.flow.sellVolumeRatio
+            val flowAvailable = audit.flow.available && sellRatio != null
+            val sellPct = (sellRatio ?: 0.0) * 100.0
             DimensionTile(
                 title = "SELL PRESSURE",
-                value = String.format(Locale.US, "%.0f%% Sells", sellPct),
-                sub = "${audit.flow.recentBuys}B / ${audit.flow.recentSells}S · Max ${Formatters.formatCompactUsd(audit.flow.largestSellUsd)}",
+                value = if (flowAvailable) String.format(Locale.US, "%.0f%% Sells", sellPct) else "Unavailable",
+                sub = if (flowAvailable) {
+                    "${audit.flow.recentBuys}B / ${audit.flow.recentSells}S · Max ${Formatters.formatCompactUsd(audit.flow.largestSellUsd)}"
+                } else {
+                    "Recent pool trade flow unverified"
+                },
                 grade = when {
+                    !flowAvailable -> RiskGrade.UNKNOWN
                     sellPct <= 58.0 -> RiskGrade.SAFE
                     sellPct <= 72.0 -> RiskGrade.WATCH
                     else -> RiskGrade.CRITICAL

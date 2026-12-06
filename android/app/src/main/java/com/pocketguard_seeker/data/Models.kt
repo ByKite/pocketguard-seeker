@@ -87,6 +87,7 @@ data class WatchlistResponse(
 )
 
 data class TokenAuthorities(
+    val available: Boolean = true,
     val mintAuthority: String?,
     val freezeAuthority: String?,
     val isMintRevoked: Boolean,
@@ -102,8 +103,9 @@ data class TopHolder(
 )
 
 data class TokenHolders(
-    val top1Pct: Double,
-    val top10Pct: Double,
+    val available: Boolean = true,
+    val top1Pct: Double?,
+    val top10Pct: Double?,
     val sampleSize: Int,
     val topHolders: List<TopHolder>,
 )
@@ -115,11 +117,12 @@ data class WhaleSell(
 )
 
 data class TokenFlow(
+    val available: Boolean = true,
     val recentBuys: Int,
     val recentSells: Int,
     val recentBuyVolUsd: Double,
     val recentSellVolUsd: Double,
-    val sellVolumeRatio: Double,
+    val sellVolumeRatio: Double?,
     val largestSellUsd: Double,
     val largestSellToLiqPct: Double,
     val whaleSells: List<WhaleSell>,

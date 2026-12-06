@@ -271,7 +271,8 @@ export async function runMonitorTick({
             whaleThresholdUsd: 0,
           });
           const seenSet = seenWhaleTxByMint.get(mint);
-          for (const sell of tradeStats.whaleSells) {
+          const candidateSells = Array.isArray(tradeStats.allSells) ? tradeStats.allSells : tradeStats.whaleSells;
+          for (const sell of candidateSells) {
             if (sell.txHash && seenSet?.has(sell.txHash)) continue;
             if (!largestFreshSell || sell.volumeUsd > largestFreshSell.volumeUsd) {
               largestFreshSell = sell;

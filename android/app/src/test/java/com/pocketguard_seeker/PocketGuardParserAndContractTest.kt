@@ -174,4 +174,42 @@ class PocketGuardParserAndContractTest {
         assertEquals("LIVE", summary.dataStatus)
         assertFalse(summary.deviceBound)
     }
+
+    @Test
+    fun degradedAuditPreservesUnavailableHoldersFlowAndAuthorities() {
+        val root = JSONObject("""
+            {
+              "audit": {
+                "mint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                "symbol": "SKR",
+                "riskGrade": "DEGRADED",
+                "authorities": null,
+                "holders": {
+                  "available": false,
+                  "top1Pct": null,
+                  "top10Pct": null,
+                  "sampleSize": 0,
+                  "topHolders": []
+                },
+                "flow": {
+                  "available": false,
+                  "recentBuys": 0,
+                  "recentSells": 0,
+                  "sellVolumeRatio": null,
+                  "largestSellUsd": 0,
+                  "whaleSells": []
+                }
+              }
+            }
+        """.trimIndent())
+
+        val audit = PocketGuardJsonParser.parseAuditResponse(root).audit
+        assertEquals(RiskGrade.DEGRADED, audit.riskGrade)
+        assertFalse(audit.authorities.available)
+        assertFalse(audit.holders.available)
+        assertNull(audit.holders.top1Pct)
+        assertNull(audit.holders.top10Pct)
+        assertFalse(audit.flow.available)
+        assertNull(audit.flow.sellVolumeRatio)
+    }
 }

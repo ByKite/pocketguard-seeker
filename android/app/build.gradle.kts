@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.multimult)
+    implementation(libs.mwa.clientlib.ktx)
     implementation(libs.okhttp)
     implementation(libs.seeker.connect)
     implementation(libs.seeker.connect.compose)
