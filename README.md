@@ -3,24 +3,25 @@
 PocketGuard is a native Android app for Solana Seeker built with Kotlin, Jetpack Compose, and Mobile Wallet Adapter (MWA 2.2.1). It watches Solana long-tail pools and `$SKR` for sudden liquidity drains, whale sell spikes, and token authority changes, then sends a high-priority lock-screen notification with a direct button to sign a Jupiter swap back to USDC.
 
 Live backend gateway: https://pocketguard.thecode.blog
-Download APK: https://github.com/ByKite/pocketguard-seeker/releases/tag/v1.0.0
+Direct APK download: https://github.com/ByKite/pocketguard-seeker/releases/download/v1.0.0/PocketGuard-v1.0.0-debug.apk
+Release page & SHA-256: https://github.com/ByKite/pocketguard-seeker/releases/tag/v1.0.0
 Privacy policy: https://pocketguard.thecode.blog/privacy
 
 Data by CoinGecko API (https://www.coingecko.com/en/api).
 
 ## Why mobile
 
-Browser tabs close when you lock your phone. PocketGuard runs as a persistent Android foreground service over Server-Sent Events (SSE) so pool-drain alerts wake the lock screen with haptic vibration, puts a live 4x2 Glance widget on your home screen, lets you scan QR codes or Android Share Sheet links before buying a token, and opens MWA directly from the notification action to sign an exit transaction without leaving your wallet's key custody.
+When a long-tail pool drains while you are away from a desktop, unlocking a phone, reopening a browser tab, and piecing together a swap route takes too long. PocketGuard runs an Android foreground service over Server-Sent Events (SSE) during active guard sessions so alerts wake the lock screen with haptic vibration, keeps a live 4x2 Glance widget on your home screen, lets you scan QR codes or Android Share Sheet links before buying a token, and opens MWA directly from the notification action to sign an exit transaction while keeping keys inside your wallet app.
 
 ## Screenshots
 
-| Shield home ($SKR + live pools) | Lock-screen drain alert | Verified MWA exit receipt | 4x2 Glance home widget |
+| Shield home ($SKR + live pools) | Alert notification | Verified MWA exit receipt | 4x2 Glance home widget |
 | :---: | :---: | :---: | :---: |
-| ![Shield home](android/publishing/screenshots/01-shield-home.png) | ![Lock-screen alert](android/publishing/screenshots/05-lockscreen-alert.png) | ![MWA exit receipt](android/publishing/screenshots/07-mwa-exit-receipt.png) | ![Glance widget](android/publishing/screenshots/09-glance-widget.png) |
+| ![Shield home](android/publishing/screenshots/01-shield-home.png) | ![Alert notification](android/publishing/screenshots/05-lockscreen-alert.png) | ![MWA exit receipt](android/publishing/screenshots/07-mwa-exit-receipt.png) | ![Glance widget](android/publishing/screenshots/09-glance-widget.png) |
 
 ## Install and test the APK
 
-1. Download `PocketGuard-v1.0.0-debug.apk` from [Releases](https://github.com/ByKite/pocketguard-seeker/releases/tag/v1.0.0) and install it on a Solana Seeker phone or an Android emulator (`adb install PocketGuard-v1.0.0-debug.apk`).
+1. Download [`PocketGuard-v1.0.0-debug.apk`](https://github.com/ByKite/pocketguard-seeker/releases/download/v1.0.0/PocketGuard-v1.0.0-debug.apk) and install it on a Solana Seeker phone or an Android API 35 emulator (`adb install PocketGuard-v1.0.0-debug.apk`). Grant notification permission (`POST_NOTIFICATIONS`) when prompted so foreground alerts can appear.
 2. Make sure an MWA-compatible wallet is installed on the same device (Seed Vault / Phantom / Solflare on hardware, or the Solana Mobile Fake Wallet on an emulator).
 3. Open PocketGuard and tap `Connect MWA` in the top bar. The app connects on `solana:mainnet` and checks your wallet's SOL, USDC, `$SKR`, and Token-2022 Seeker Genesis Token (SGT) holdings via the backend proxy.
 4. Tap `Run Lock-Screen Drain Drill` on the Shield tab. The backend quotes a real CoinGecko + Jupiter exit route for `$SKR`, pushes a `TEST DRILL` event over SSE, and raises an Android high-priority alert notification with vibration.
@@ -40,7 +41,7 @@ When an upstream feed is missing or times out, both the server and Android clien
 
 ## How Solana is used
 
-- Mobile Wallet Adapter (`com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1`) handles wallet connection (`solana:mainnet`), Ed25519 ownership challenge verification (`/api/v1/wallet/challenge` and `/api/v1/wallet/verify-ownership`), and transaction signing. Private keys stay inside Seed Vault or the user's wallet app.
+- Mobile Wallet Adapter (`com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1`) handles wallet connection (`solana:mainnet`) and transaction signing (`signTransactions` for Safe Sign Mode and `signAndSendTransactions` for funded mainnet exits). Private keys stay inside Seed Vault or the user's wallet app.
 - Solana mainnet JSON-RPC (`server/lib/solana.mjs`) queries `getBalance`, `getTokenAccountsByOwner` (`encoding: "jsonParsed"`), and batched `getMultipleAccounts` to read SOL, USDC, and `$SKR` balances and verify Seeker Genesis Token (SGT) membership strictly via `tokenGroupMember.group == GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te`.
 - Solana RPC `getAccountInfo` (`encoding: "jsonParsed"`) verifies live SPL mint authority and freeze authority directly on-chain for every audited token.
 - Jupiter Swap API (`lite-api.jup.ag/swap/v1/quote` and `/swap`) builds unsigned Versioned Swap transactions to exit into USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). If a micro-cap has no route or the quote fails, the server returns an independent sign-only Solana Memo preview (`SOLANA_MEMO_PREVIEW_ONLY`) with `canBroadcastSwap: false` so the wallet UI never mistakes a dry run for a mainnet swap.
@@ -48,9 +49,9 @@ When an upstream feed is missing or times out, both the server and Android clien
 ## Security and device isolation
 
 - Each Android install registers via `POST /api/v1/device/register` and receives an HMAC-SHA256 `X-Device-Token` used to isolate watch rules, alerts, SSE streams, drills, and widget alert counts.
-- Devices that verify wallet ownership via Ed25519 MWA challenge and hold a Seeker Genesis Token (SGT) or `$SKR` are promoted to the server's 10-second priority polling loop (standard devices poll every 30 seconds).
-- Scanning the compiled `app-debug.apk` (SHA-256 `f0198cdc7e648ce94f8cb99cd6afce27b5338f717f75dbc5478a50a075e7ce7f`) confirms zero CoinGecko key material (`CG-`, `x-cg-pro-api-key`, `x-cg-demo-api-key`) inside the package.
-- Solana dApp Store publishing metadata, 512x512 icon, and release signing instructions are ready in `android/publishing/config.yaml`.
+- On the backend, `/api/v1/wallet/challenge` and `/api/v1/wallet/verify-ownership` implement Ed25519 wallet-ownership binding to promote verified SGT or `$SKR` devices onto a 10-second priority polling loop (standard watch rules poll every 30 seconds); the Android client currently queries `/api/v1/wallet/seeker-profile` to inspect `$SKR` and SGT status on connect.
+- Scanning all 1,538 entries inside the compiled `app-debug.apk` (SHA-256 `f0198cdc7e648ce94f8cb99cd6afce27b5338f717f75dbc5478a50a075e7ce7f`) confirms zero CoinGecko key material (`CG-`, `x-cg-pro-api-key`, `x-cg-demo-api-key`) inside the package.
+- Solana dApp Store listing metadata, 512x512 icon, and screenshots are prepared in `android/publishing/config.yaml` (production dApp Store publication requires signing a release APK with a dedicated release keystore).
 
 ## Repository layout
 
@@ -76,14 +77,14 @@ The proxy listens on `http://127.0.0.1:8441` (`GET /api/health`, `GET /api/v1/op
 
 ### Build and test the Android app
 
-Requires JDK 21 and Android SDK (API 35).
+Requires JDK 21 and Android SDK (`compileSdk 37`; tested on an API 35 emulator with Solana Mobile Fake Wallet).
 
 ```bash
 cd android
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. By default it connects to `https://pocketguard.thecode.blog`; you can point `PocketGuardConstants.BASE_URL` in `app/src/main/java/com/pocketguard_seeker/data/Models.kt` to a local proxy if needed.
+This runs the 13 JVM unit tests (`testDebugUnitTest`) and writes the debug APK to `android/app/build/outputs/apk/debug/app-debug.apk`. By default it connects to `https://pocketguard.thecode.blog`; you can point `PocketGuardConstants.BASE_URL` in `app/src/main/java/com/pocketguard_seeker/data/Models.kt` to a local proxy if needed.
 
 ## License
 
