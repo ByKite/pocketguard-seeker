@@ -1,5 +1,12 @@
 <resources>
     <string name="app_name">PocketGuard</string>
     <string name="widget_label">PocketGuard Shield</string>
-    <string name="widget_description">Live Solana pool shield status, SKR / SOL / JUP risk monitors, and CoinGecko data attribution.</string>
+    <string name="widget_description">Live Solana pool shield status, guarded tokens, SKR risk monitors, and CoinGecko data attribution.</string>
+    <string name="qs_tile_label">PocketGuard</string>
+    <string name="shortcut_scan_short">Scan QR Audit</string>
+    <string name="shortcut_scan_long">Audit Solana Mint or Pool</string>
+    <string name="shortcut_drill_short">Drain Drill</string>
+    <string name="shortcut_drill_long">Fire Lock-Screen Drain Drill</string>
+    <string name="shortcut_exit_skr_short">Exit $SKR</string>
+    <string name="shortcut_exit_skr_long">Emergency Exit $SKR to USDC</string>
 </resources>

@@ -3,14 +3,6 @@ package com.pocketguard_seeker.widget
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.BitmapShader
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -54,25 +46,15 @@ import com.pocketguard_seeker.data.PocketGuardApi
 import com.pocketguard_seeker.data.PocketGuardConstants
 import com.pocketguard_seeker.data.PocketGuardJsonParser
 import com.pocketguard_seeker.data.RiskGrade
+import com.pocketguard_seeker.data.TokenAvatarBitmapCache
 import com.pocketguard_seeker.data.WidgetSummary
 import com.pocketguard_seeker.data.WidgetToken
 import com.pocketguard_seeker.ui.theme.PgColors
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.abs
-import kotlin.math.max
 
-private const val WIDGET_ICON_DIR = "widget_icons"
 private const val WIDGET_AVATAR_PX = 72
-private const val WIDGET_ICON_REFRESH_TTL_MS = 12L * 60L * 60L * 1000L
-private const val MAX_ICON_BYTES = 2 * 1024 * 1024
 
 class PocketGuardWidget : GlanceAppWidget() {
 
@@ -124,7 +106,7 @@ class PocketGuardWidget : GlanceAppWidget() {
                 dataStatus = "UNAVAILABLE",
             )
 
-            prefetchWidgetAvatars(context, resolved.tokens, forceRefresh = forceNetwork)
+            TokenAvatarBitmapCache.prefetchWidgetAvatars(context, resolved.tokens, forceRefresh = forceNetwork)
             return resolved
         }
 
@@ -147,159 +129,19 @@ class PocketGuardWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PocketGuardWidget()
 }
 
-private fun widgetIconFile(context: Context, mint: String): File {
-    val dir = File(context.filesDir, WIDGET_ICON_DIR)
-    if (!dir.exists()) dir.mkdirs()
-    val safeKey = mint.replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "token" }
-    return File(dir, "$safeKey.png")
-}
-
-private suspend fun prefetchWidgetAvatars(
-    context: Context,
-    tokens: List<WidgetToken>,
-    forceRefresh: Boolean,
-) = withContext(Dispatchers.IO) {
-    val now = System.currentTimeMillis()
-    coroutineScope {
-        tokens.take(4).map { token ->
-            async {
-                val url = Formatters.sanitizeImageUrl(token.imageUrl) ?: return@async
-                val outFile = widgetIconFile(context, token.mint)
-                val hasValidCache = outFile.exists() && outFile.length() > 128L
-                val cacheFresh = hasValidCache && (now - outFile.lastModified()) < WIDGET_ICON_REFRESH_TTL_MS
-                if (hasValidCache && (!forceRefresh || cacheFresh)) return@async
-
-                runCatching {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
-                        .header(
-                            "User-Agent",
-                            "Mozilla/5.0 (Linux; Android 15; Seeker) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                        )
-                        .build()
-                    val bytes = PocketGuardApi.sharedHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@runCatching
-                        val body = resp.body ?: return@runCatching
-                        val contentLength = body.contentLength()
-                        if (contentLength > MAX_ICON_BYTES) return@runCatching
-                        val raw = body.bytes()
-                        if (raw.isEmpty() || raw.size > MAX_ICON_BYTES) return@runCatching
-                        raw
-                    }
-                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
-                    val circular = renderCircularTokenBitmap(decoded, token.isSeekerNative)
-                    decoded.recycle()
-                    val tmpFile = File(outFile.parentFile, "${outFile.name}.tmp")
-                    FileOutputStream(tmpFile).use { fos ->
-                        circular.compress(Bitmap.CompressFormat.PNG, 95, fos)
-                    }
-                    circular.recycle()
-                    if (outFile.exists()) outFile.delete()
-                    tmpFile.renameTo(outFile)
-                }
-            }
-        }.awaitAll()
-    }
-}
-
 private suspend fun loadAvatarBitmaps(
     context: Context,
     tokens: List<WidgetToken>,
 ): Map<String, Bitmap> = withContext(Dispatchers.IO) {
     tokens.take(4).associate { token ->
-        val file = widgetIconFile(context, token.mint)
-        val cachedBitmap = if (file.exists() && file.length() > 128L) {
-            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-        } else {
-            null
-        }
-        token.mint to (cachedBitmap ?: renderFallbackMonogramBitmap(token))
+        token.mint to TokenAvatarBitmapCache.loadCachedOrFallbackBitmap(
+            context = context,
+            mint = token.mint,
+            symbol = token.symbol,
+            isSeekerNative = token.isSeekerNative,
+            sizePx = WIDGET_AVATAR_PX,
+        )
     }
-}
-
-private fun renderCircularTokenBitmap(source: Bitmap, isSeekerNative: Boolean): Bitmap {
-    val size = WIDGET_AVATAR_PX
-    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(out)
-    val radius = size / 2f
-
-    // Dark backing prevents transparent PNG logos from looking muddy on any launcher wallpaper
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF0E1117.toInt()
-    }
-    canvas.drawCircle(radius, radius, radius - 1f, bgPaint)
-
-    val shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-    val scale = max(size.toFloat() / source.width.coerceAtLeast(1), size.toFloat() / source.height.coerceAtLeast(1))
-    val dx = (size - source.width * scale) * 0.5f
-    val dy = (size - source.height * scale) * 0.5f
-    shader.setLocalMatrix(Matrix().apply {
-        setScale(scale, scale)
-        postTranslate(dx, dy)
-    })
-
-    val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        this.shader = shader
-    }
-    canvas.drawCircle(radius, radius, radius - 1.5f, imgPaint)
-
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = if (isSeekerNative) 2.2f else 1.5f
-        color = if (isSeekerNative) 0x8C10B981.toInt() else 0xFF2D3543.toInt()
-    }
-    canvas.drawCircle(radius, radius, radius - borderPaint.strokeWidth / 2f, borderPaint)
-    return out
-}
-
-private val WidgetFallbackPalettes = listOf(
-    intArrayOf(0xFF192A2D.toInt(), 0xFF10181B.toInt(), 0xFF2E545A.toInt(), 0xFFBBD7DC.toInt()),
-    intArrayOf(0xFF1E2236.toInt(), 0xFF121420.toInt(), 0xFF3E4870.toInt(), 0xFFC5CCE8.toInt()),
-    intArrayOf(0xFF1A2921.toInt(), 0xFF101713.toInt(), 0xFF325441.toInt(), 0xFFBCD8C7.toInt()),
-    intArrayOf(0xFF2A221A.toInt(), 0xFF16120F.toInt(), 0xFF5A4834.toInt(), 0xFFDCCBB8.toInt()),
-    intArrayOf(0xFF281E2B.toInt(), 0xFF151018.toInt(), 0xFF533B5B.toInt(), 0xFFD8C2DF.toInt()),
-    intArrayOf(0xFF1A242E.toInt(), 0xFF10151C.toInt(), 0xFF334A61.toInt(), 0xFFC0D3E5.toInt()),
-    intArrayOf(0xFF26261B.toInt(), 0xFF141510.toInt(), 0xFF515035.toInt(), 0xFFD9D8B8.toInt()),
-    intArrayOf(0xFF2B1E22.toInt(), 0xFF171113.toInt(), 0xFF5A3B44.toInt(), 0xFFE0C2CA.toInt()),
-)
-
-private fun renderFallbackMonogramBitmap(token: WidgetToken): Bitmap {
-    val size = WIDGET_AVATAR_PX
-    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(out)
-    val radius = size / 2f
-
-    var hash = 2166136261L
-    val seed = token.mint.ifBlank { token.symbol }
-    for (ch in seed) {
-        hash = (hash xor ch.code.toLong()) * 16777619L
-    }
-    val palette = WidgetFallbackPalettes[(abs(hash) % WidgetFallbackPalettes.size).toInt()]
-
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), palette[0], palette[1], Shader.TileMode.CLAMP)
-    }
-    canvas.drawCircle(radius, radius, radius - 1.2f, bgPaint)
-
-    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = if (token.isSeekerNative) 2.2f else 1.5f
-        color = if (token.isSeekerNative) 0x8C10B981.toInt() else palette[2]
-    }
-    canvas.drawCircle(radius, radius, radius - ringPaint.strokeWidth / 2f, ringPaint)
-
-    val label = token.symbol.trim().trimStart('$').take(2).uppercase().ifBlank { "?" }
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = palette[3]
-        textSize = if (label.length >= 2) size * 0.34f else size * 0.42f
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    val fm = textPaint.fontMetrics
-    val baseline = radius - (fm.ascent + fm.descent) / 2f
-    canvas.drawText(label, radius, baseline, textPaint)
-    return out
 }
 
 @Composable
@@ -334,7 +176,18 @@ private fun WidgetContent(
     }
     val openAlertsIntent = Intent(
         Intent.ACTION_VIEW,
-        Uri.parse("pocketguard://alerts"),
+        summary.latestAlert?.let { la ->
+            Uri.Builder()
+                .scheme("pocketguard")
+                .authority("exit")
+                .appendQueryParameter("mint", la.tokenMint)
+                .appendQueryParameter("symbol", la.symbol)
+                .appendQueryParameter("amount", la.amountAtomic)
+                .appendQueryParameter("slippage", la.slippageBps.toString())
+                .appendQueryParameter("alertId", la.alertId)
+                .appendQueryParameter("title", la.title)
+                .build()
+        } ?: Uri.parse("pocketguard://alerts"),
         context,
         MainActivity::class.java,
     ).apply {
@@ -554,6 +407,11 @@ private fun WidgetTokenTile(
                             text = "● ",
                             style = TextStyle(color = ColorProvider(scoreColor), fontSize = 8.sp),
                         )
+                    } else if (token.isGuarded) {
+                        Text(
+                            text = "● ",
+                            style = TextStyle(color = ColorProvider(PgColors.SeekerMint), fontSize = 8.sp),
+                        )
                     }
                     Text(
                         text = if (token.isSeekerNative) "\$${token.symbol}" else token.symbol,
@@ -566,11 +424,11 @@ private fun WidgetTokenTile(
                     )
                 }
                 Text(
-                    text = scoreText,
+                    text = if (token.isGuarded && !isAnomaly) "ARM $scoreText" else scoreText,
                     style = TextStyle(
-                        color = ColorProvider(scoreColor),
-                        fontSize = 9.5.sp,
-                        fontWeight = if (isAnomaly) FontWeight.Bold else FontWeight.Medium,
+                        color = ColorProvider(if (token.isGuarded && !isAnomaly) PgColors.SeekerMintText else scoreColor),
+                        fontSize = 9.sp,
+                        fontWeight = if (isAnomaly || token.isGuarded) FontWeight.Bold else FontWeight.Medium,
                     ),
                     maxLines = 1,
                 )

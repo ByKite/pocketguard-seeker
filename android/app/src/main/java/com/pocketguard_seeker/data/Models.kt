@@ -15,9 +15,18 @@ object PocketGuardConstants {
     const val JUP_MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
     const val BONK_MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
     const val USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    const val USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
     const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
     const val DAPP_URI = "https://pocketguard.thecode.blog"
     const val SOLANA_MAINNET_CHAIN = "solana:mainnet"
+    val STABLECOIN_MINTS = setOf(
+        USDC_MINT,
+        USDT_MINT,
+        "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
+        "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+        "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+        "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u", // FDUSD
+    )
 }
 
 enum class RiskGrade {
@@ -119,6 +128,15 @@ data class WhaleSell(
     val timestamp: String,
 )
 
+data class RecentTrade(
+    val side: String,
+    val txHash: String,
+    val fromAddress: String = "",
+    val volumeUsd: Double,
+    val priceUsd: Double = 0.0,
+    val timestamp: String = "",
+)
+
 data class TokenFlow(
     val available: Boolean = true,
     val recentBuys: Int,
@@ -129,6 +147,7 @@ data class TokenFlow(
     val largestSellUsd: Double,
     val largestSellToLiqPct: Double,
     val whaleSells: List<WhaleSell>,
+    val recentTrades: List<RecentTrade> = emptyList(),
 )
 
 data class AuditFinding(
@@ -163,6 +182,7 @@ data class TokenAudit(
     val riskGrade: RiskGrade,
     val recommendedAction: String,
     val findings: List<AuditFinding>,
+    val resolvedFromPool: String? = null,
 )
 
 data class AuditResponse(
@@ -197,15 +217,25 @@ data class OhlcvResponse(
     val aggregate: Int,
     val candles: List<OhlcvCandle>,
     val meta: ApiMeta,
+    val resolvedFromPool: String? = null,
 )
 
 data class WalletHolding(
     val mint: String,
     val symbol: String,
+    val name: String = "",
+    val imageUrl: String? = null,
     val amountUi: Double,
     val amountAtomic: String,
     val decimals: Int,
-    val valueUsd: Double,
+    val priceUsd: Double = 0.0,
+    val valueUsd: Double = 0.0,
+    val liquidityUsd: Double = 0.0,
+    val volume24hUsd: Double = 0.0,
+    val riskScore: Int? = null,
+    val riskGrade: RiskGrade = RiskGrade.UNKNOWN,
+    val program: String = "SPL",
+    val isSeekerNative: Boolean = false,
 )
 
 data class SeekerProfile(
@@ -216,8 +246,11 @@ data class SeekerProfile(
     val skrBalance: Double?,
     val skrPriceUsd: Double?,
     val skrValueUsd: Double?,
+    val solValueUsd: Double? = null,
+    val portfolioTotalUsd: Double? = null,
     val isSeekerGenesisHolder: Boolean?,
     val sgtMint: String?,
+    val sgtExplorerUrl: String? = null,
     val sgtGroupAddress: String,
     val token2022Count: Int,
     val tier: String,
@@ -305,6 +338,10 @@ data class EmergencyQuote(
     val routeLabels: List<String>,
     val coingeckoReferencePriceUsd: Double,
     val coingeckoPoolLiquidityUsd: Double,
+    val inputDecimals: Int = 6,
+    val inAmountUi: Double? = null,
+    val effectiveExitPriceUsd: Double? = null,
+    val coingeckoSpreadPct: Double? = null,
 )
 
 data class EmergencyQuoteResponse(
@@ -347,6 +384,16 @@ data class VerifiedExitReceipt(
     val timestampIso: String,
 )
 
+data class WidgetAlertBanner(
+    val alertId: String,
+    val symbol: String,
+    val tokenMint: String,
+    val amountAtomic: String,
+    val slippageBps: Int,
+    val title: String,
+    val isTestDrill: Boolean = false,
+)
+
 data class WidgetToken(
     val mint: String,
     val symbol: String,
@@ -357,6 +404,7 @@ data class WidgetToken(
     val riskScore: Int,
     val riskGrade: RiskGrade,
     val isSeekerNative: Boolean,
+    val isGuarded: Boolean = false,
 )
 
 data class WidgetSummary(
@@ -368,6 +416,7 @@ data class WidgetSummary(
     val updatedAt: String,
     val dataStatus: String = "LIVE",
     val deviceBound: Boolean = false,
+    val latestAlert: WidgetAlertBanner? = null,
 )
 
 data class ExitRequest(
@@ -377,6 +426,9 @@ data class ExitRequest(
     val slippageBps: Int = 150,
     val alertId: String? = null,
     val alertTitle: String? = null,
+    val decimals: Int = Formatters.inferKnownDecimals(inputMint),
+    val referencePriceUsd: Double = 0.0,
+    val walletBalanceUi: Double? = null,
 )
 
 object Formatters {
@@ -485,6 +537,61 @@ object Formatters {
         val tIdx = iso.indexOf('T')
         if (tIdx < 0 || iso.length < tIdx + 9) return iso.take(16)
         return iso.substring(tIdx + 1, tIdx + 9) + " UTC"
+    }
+
+    fun inferKnownDecimals(mint: String): Int = when (mint.trim()) {
+        PocketGuardConstants.SOL_MINT -> 9
+        PocketGuardConstants.BONK_MINT -> 5
+        PocketGuardConstants.SKR_MINT,
+        PocketGuardConstants.JUP_MINT,
+        PocketGuardConstants.USDC_MINT,
+        PocketGuardConstants.USDT_MINT -> 6
+        else -> 6
+    }
+
+    fun atomicToUi(amountAtomic: String, decimals: Int): Double {
+        val clean = amountAtomic.trim()
+        if (clean.isEmpty()) return 0.0
+        val dec = decimals.coerceIn(0, 18)
+        return runCatching {
+            BigDecimal(clean).movePointLeft(dec).toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        }.getOrDefault(0.0)
+    }
+
+    fun uiToAtomic(amountUi: Double, decimals: Int): String {
+        if (!amountUi.isFinite() || amountUi <= 0.0) return "0"
+        val dec = decimals.coerceIn(0, 18)
+        return runCatching {
+            val scaled = BigDecimal.valueOf(amountUi)
+                .movePointRight(dec)
+                .setScale(0, RoundingMode.DOWN)
+                .toBigInteger()
+            if (scaled.signum() <= 0) "1" else scaled.toString()
+        }.getOrDefault("0")
+    }
+
+    fun formatTokenAmount(amountUi: Double): String {
+        if (!amountUi.isFinite() || amountUi <= 0.0) return "0"
+        val raw = when {
+            amountUi >= 10_000.0 -> String.format(Locale.US, "%,.0f", amountUi)
+            amountUi >= 100.0 -> String.format(Locale.US, "%,.2f", amountUi)
+            amountUi >= 1.0 -> String.format(Locale.US, "%.4f", amountUi)
+            else -> String.format(Locale.US, "%.6f", amountUi)
+        }
+        return if (raw.contains('.')) raw.trimEnd('0').trimEnd('.') else raw
+    }
+
+    fun formatPlainInputAmount(amountUi: Double, decimals: Int = 6): String {
+        if (!amountUi.isFinite() || amountUi <= 0.0) return ""
+        val scale = when {
+            amountUi >= 1000.0 -> minOf(decimals, 2)
+            amountUi >= 1.0 -> minOf(decimals, 4)
+            else -> minOf(decimals, 6)
+        }
+        return BigDecimal.valueOf(amountUi)
+            .setScale(scale.coerceAtLeast(0), RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
     }
 
     private val base58MintRegex = Regex("[1-9A-HJ-NP-Za-km-z]{32,44}")

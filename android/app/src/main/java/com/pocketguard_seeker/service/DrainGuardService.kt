@@ -11,7 +11,9 @@ import androidx.core.content.ContextCompat
 import com.pocketguard_seeker.data.AlertBus
 import com.pocketguard_seeker.data.DeviceIdStore
 import com.pocketguard_seeker.data.PocketGuardApi
+import com.pocketguard_seeker.data.PocketGuardConstants
 import com.pocketguard_seeker.data.StreamState
+import com.pocketguard_seeker.data.TokenAvatarBitmapCache
 import com.pocketguard_seeker.widget.PocketGuardWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +39,8 @@ class DrainGuardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             DeviceIdStore(this).setGuardServiceDesired(false)
+            GuardKeepAliveWorker.cancel(this)
+            DrainGuardTileService.requestTileUpdate(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -62,6 +66,8 @@ class DrainGuardService : Service() {
         }
         AlertBus.setServiceRunning(true)
         DeviceIdStore(this).setGuardServiceDesired(true)
+        GuardKeepAliveWorker.schedule(applicationContext)
+        DrainGuardTileService.requestTileUpdate(applicationContext)
 
         if (sseJob?.isActive != true) {
             startSseLoop()
@@ -96,8 +102,16 @@ class DrainGuardService : Service() {
                             lastAlertIso = alert.createdAt
                             val isNew = AlertBus.publishAlert(applicationContext, alert)
                             if (isNew) {
-                                GuardNotifications.showDrainAlert(applicationContext, alert)
                                 serviceScope.launch {
+                                    val largeIcon = TokenAvatarBitmapCache.loadOrFetchCircularBitmap(
+                                        context = applicationContext,
+                                        mint = alert.tokenMint,
+                                        symbol = alert.symbol,
+                                        imageUrl = alert.imageUrl,
+                                        isSeekerNative = alert.tokenMint == PocketGuardConstants.SKR_MINT,
+                                        sizePx = 128,
+                                    )
+                                    GuardNotifications.showDrainAlert(applicationContext, alert, largeIcon = largeIcon)
                                     PocketGuardWidget.refreshAll(applicationContext)
                                 }
                             }
@@ -127,7 +141,15 @@ class DrainGuardService : Service() {
                     if (newlySeen.isNotEmpty()) {
                         lastAlertIso = newlySeen.maxOf { it.createdAt }
                         newlySeen.firstOrNull()?.let { latest ->
-                            GuardNotifications.showDrainAlert(applicationContext, latest)
+                            val largeIcon = TokenAvatarBitmapCache.loadOrFetchCircularBitmap(
+                                context = applicationContext,
+                                mint = latest.tokenMint,
+                                symbol = latest.symbol,
+                                imageUrl = latest.imageUrl,
+                                isSeekerNative = latest.tokenMint == PocketGuardConstants.SKR_MINT,
+                                sizePx = 128,
+                            )
+                            GuardNotifications.showDrainAlert(applicationContext, latest, largeIcon = largeIcon)
                         }
                         PocketGuardWidget.refreshAll(applicationContext)
                     }
@@ -136,12 +158,22 @@ class DrainGuardService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ caps dataSync foreground services at 6h per 24h window.
+        // Hand off seamlessly to WorkManager overnight polling while preserving user's armed preference.
+        GuardKeepAliveWorker.schedule(applicationContext)
+        updateServiceNotification("Overnight WorkManager guard active · Data by CoinGecko API")
+        DrainGuardTileService.requestTileUpdate(applicationContext)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         activeSseCall?.cancel()
         sseJob?.cancel()
         pollJob?.cancel()
         serviceScope.cancel()
         AlertBus.setServiceRunning(false)
+        DrainGuardTileService.requestTileUpdate(applicationContext)
         super.onDestroy()
     }
 
@@ -160,7 +192,9 @@ class DrainGuardService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, DrainGuardService::class.java))
             DeviceIdStore(context).setGuardServiceDesired(false)
+            GuardKeepAliveWorker.cancel(context)
             AlertBus.setServiceRunning(false)
+            DrainGuardTileService.requestTileUpdate(context)
         }
     }
 }

@@ -254,7 +254,13 @@ private fun PocketGuardRoot(
                         onRetry = { viewModel.openTokenDetail(detail.mint, detail.preview) },
                         onSelectOhlcvPeriod = { period -> viewModel.selectOhlcvPeriod(period) },
                         onConfigureRule = { audit ->
-                            viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
+                            viewModel.openRuleEditor(
+                                mint = audit.mint,
+                                symbol = audit.symbol,
+                                liquidityUsd = audit.liquidityUsd,
+                                decimals = audit.decimals,
+                                referencePriceUsd = audit.priceUsd,
+                            )
                         },
                         onOpenExit = { audit ->
                             val amount = ruleByMint[audit.mint]?.emergencyAmountAtomic ?: "100000000"
@@ -263,6 +269,8 @@ private fun PocketGuardRoot(
                                     inputMint = audit.mint,
                                     symbol = audit.symbol,
                                     amountAtomic = amount,
+                                    decimals = audit.decimals,
+                                    referencePriceUsd = audit.priceUsd,
                                 )
                             )
                         },
@@ -297,10 +305,50 @@ private fun PocketGuardRoot(
                                 watchlistError = uiState.watchlistError,
                                 rules = uiState.rules,
                                 proofs = uiState.watchlistProofs,
+                                isArmingAllBags = uiState.isArmingAllBags,
                                 isRunningDrill = uiState.isRunningDrill,
                                 drillBanner = uiState.drillBanner,
                                 onConnectWallet = { viewModel.connectWallet(activity) },
                                 onOpenWalletProfile = { viewModel.openWalletSheet() },
+                                onArmAllBags = {
+                                    runWithNotificationPermission { viewModel.armAllHoldings() }
+                                },
+                                onSelectHolding = { holding ->
+                                    viewModel.openTokenDetail(
+                                        mint = holding.mint,
+                                        preview = TokenDetailPreview(
+                                            symbol = holding.symbol,
+                                            name = holding.name.ifBlank { holding.symbol },
+                                            priceUsd = holding.priceUsd,
+                                            change24hPct = 0.0,
+                                            liquidityUsd = holding.liquidityUsd,
+                                            dex = holding.program,
+                                            pairLabel = holding.symbol,
+                                            imageUrl = holding.imageUrl,
+                                            isSeekerNative = holding.isSeekerNative,
+                                            poolHealthScore = holding.riskScore,
+                                            poolHealthGrade = holding.riskGrade,
+                                        ),
+                                    )
+                                },
+                                onConfigureHoldingRule = { holding ->
+                                    viewModel.openRuleEditorForHolding(holding)
+                                },
+                                onOpenExitForHolding = { holding ->
+                                    val amount = ruleByMint[holding.mint]?.emergencyAmountAtomic
+                                        ?: holding.amountAtomic.takeIf { it.isNotBlank() && it != "0" }
+                                        ?: "100000000"
+                                    viewModel.openEmergencyExit(
+                                        ExitRequest(
+                                            inputMint = holding.mint,
+                                            symbol = holding.symbol,
+                                            amountAtomic = amount,
+                                            decimals = holding.decimals,
+                                            referencePriceUsd = holding.priceUsd,
+                                            walletBalanceUi = holding.amountUi,
+                                        )
+                                    )
+                                },
                                 onToggleGuardService = { enable ->
                                     if (enable) {
                                         runWithNotificationPermission { viewModel.toggleGuardService(true) }
@@ -332,7 +380,12 @@ private fun PocketGuardRoot(
                                     )
                                 },
                                 onConfigureRule = { pool ->
-                                    viewModel.openRuleEditor(pool.tokenMint, pool.symbol, pool.liquidityUsd)
+                                    viewModel.openRuleEditor(
+                                        mint = pool.tokenMint,
+                                        symbol = pool.symbol,
+                                        liquidityUsd = pool.liquidityUsd,
+                                        referencePriceUsd = pool.priceUsd,
+                                    )
                                 },
                                 onOpenExitForPool = { pool ->
                                     val amount = ruleByMint[pool.tokenMint]?.emergencyAmountAtomic ?: "100000000"
@@ -341,6 +394,7 @@ private fun PocketGuardRoot(
                                             inputMint = pool.tokenMint,
                                             symbol = pool.symbol,
                                             amountAtomic = amount,
+                                            referencePriceUsd = pool.priceUsd,
                                         )
                                     )
                                 },
@@ -352,13 +406,21 @@ private fun PocketGuardRoot(
                                 onInputChange = { viewModel.updateScanInput(it) },
                                 onRunAudit = { viewModel.runScanAudit(it) },
                                 onAddGuard = { audit ->
-                                    viewModel.openRuleEditor(audit.mint, audit.symbol, audit.liquidityUsd)
+                                    viewModel.openRuleEditor(
+                                        mint = audit.mint,
+                                        symbol = audit.symbol,
+                                        liquidityUsd = audit.liquidityUsd,
+                                        decimals = audit.decimals,
+                                        referencePriceUsd = audit.priceUsd,
+                                    )
                                 },
                                 onSwapViaMwa = { audit ->
                                     viewModel.openEmergencyExit(
                                         ExitRequest(
                                             inputMint = audit.mint,
                                             symbol = audit.symbol,
+                                            decimals = audit.decimals,
+                                            referencePriceUsd = audit.priceUsd,
                                         )
                                     )
                                 },
@@ -435,7 +497,12 @@ private fun PocketGuardRoot(
             profile = uiState.seekerProfile,
             isLoading = uiState.isLoadingProfile,
             isVerifyingOwnership = uiState.isVerifyingOwnership,
+            readOnlyProfile = uiState.readOnlyInspectedProfile,
+            isInspectingReadOnly = uiState.isInspectingReadOnlyWallet,
+            readOnlyError = uiState.readOnlyInspectError,
             onVerifyOwnership = { viewModel.verifyWalletOwnership(activity) },
+            onInspectReadOnlyWallet = { viewModel.inspectReadOnlyWallet(it) },
+            onClearReadOnlyInspection = { viewModel.clearReadOnlyInspection() },
             onRefresh = { uiState.walletAddress?.let { viewModel.refreshSeekerProfile(it) } },
             onDisconnect = { viewModel.disconnectWallet() },
             onDismiss = { viewModel.closeWalletSheet() },
@@ -448,6 +515,9 @@ private fun PocketGuardRoot(
             tokenMint = target.tokenMint,
             symbol = target.symbol,
             currentLiquidityUsd = target.currentLiquidityUsd,
+            decimals = target.decimals,
+            referencePriceUsd = target.referencePriceUsd,
+            walletBalanceUi = target.walletBalanceUi,
             existingRule = existing,
             isSaving = uiState.isSavingRule,
             onSave = { minLiq, maxDrop, maxWhale, amt ->
@@ -463,6 +533,7 @@ private fun PocketGuardRoot(
             state = exitState,
             walletAddress = uiState.walletAddress,
             onChangeSlippage = { viewModel.changeExitSlippage(it) },
+            onChangeAmountAtomic = { viewModel.changeExitAmountAtomic(it) },
             onConnectWallet = { viewModel.connectWallet(activity) },
             onSignAndSendMainnet = { viewModel.executeMainnetExit(activity) },
             onSafeSignExit = { viewModel.executeSafeSignExit(activity) },

@@ -67,9 +67,12 @@ import androidx.compose.ui.unit.sp
 import com.pocketguard_seeker.data.ApiProof
 import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.GuardRule
+import com.pocketguard_seeker.data.PocketGuardConstants
 import com.pocketguard_seeker.data.PoolItem
+import com.pocketguard_seeker.data.RiskGrade
 import com.pocketguard_seeker.data.SeekerProfile
 import com.pocketguard_seeker.data.StreamState
+import com.pocketguard_seeker.data.WalletHolding
 import com.pocketguard_seeker.ui.components.PgEaseOut
 import com.pocketguard_seeker.ui.components.PgOutlineButton
 import com.pocketguard_seeker.ui.components.PgSolidButton
@@ -88,6 +91,7 @@ import com.pocketguard_seeker.widget.PocketGuardWidgetReceiver
 
 private enum class PoolFilter(val label: String) {
     ALL("All"),
+    MY_BAGS("My Bags"),
     LONG_TAIL("Long-Tail"),
     GUARDED("Guarded"),
 }
@@ -109,10 +113,15 @@ fun ShieldScreen(
     watchlistError: String?,
     rules: List<GuardRule>,
     proofs: List<ApiProof>,
+    isArmingAllBags: Boolean,
     isRunningDrill: Boolean,
     drillBanner: String?,
     onConnectWallet: () -> Unit,
     onOpenWalletProfile: () -> Unit,
+    onArmAllBags: () -> Unit,
+    onSelectHolding: (WalletHolding) -> Unit,
+    onConfigureHoldingRule: (WalletHolding) -> Unit,
+    onOpenExitForHolding: (WalletHolding) -> Unit,
     onToggleGuardService: (Boolean) -> Unit,
     onRunDrainDrill: () -> Unit,
     onRefreshWatchlist: () -> Unit,
@@ -136,9 +145,16 @@ fun ShieldScreen(
         watchlist.filterNot { it.isSeekerNative && filter == PoolFilter.ALL }
     }
 
+    val walletBags = remember(seekerProfile) {
+        seekerProfile?.holdings
+            ?.filter { it.mint.isNotBlank() && it.amountUi > 0.0 && it.mint !in PocketGuardConstants.STABLECOIN_MINTS }
+            ?: emptyList()
+    }
+
     val filteredPools = remember(listSource, filter, ruleByMint) {
         when (filter) {
             PoolFilter.ALL -> listSource
+            PoolFilter.MY_BAGS -> emptyList()
             PoolFilter.LONG_TAIL -> listSource.filter { it.category == "LONG_TAIL_WATCH" || it.liquidityUsd < 250_000.0 }
             PoolFilter.GUARDED -> watchlist.filter { ruleByMint.containsKey(it.tokenMint) }
         }
@@ -455,9 +471,14 @@ fun ShieldScreen(
                                     ),
                                 ) {
                                     Text(
-                                        text = if (tab == PoolFilter.GUARDED) "${tab.label} (${rules.size})" else tab.label,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        text = when (tab) {
+                                            PoolFilter.GUARDED -> "${tab.label} (${rules.size})"
+                                            PoolFilter.MY_BAGS -> if (walletBags.isNotEmpty()) "${tab.label} (${walletBags.size})" else tab.label
+                                            else -> tab.label
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                         style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 11.sp,
                                             color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         ),
@@ -466,14 +487,34 @@ fun ShieldScreen(
                             }
                         }
                         Text(
-                            text = "Pool Health · ${filteredPools.size}",
+                            text = if (filter == PoolFilter.MY_BAGS) {
+                                "Bags · ${walletBags.size}"
+                            } else {
+                                "Health · ${filteredPools.size}"
+                            },
                             style = TabularNumberStyle.copy(fontSize = 10.5.sp, color = PgColors.TextMuted),
                         )
                     }
                 }
 
-                // 6. Live Pool Watchlist (with structured shimmer skeletons)
-                if ((isLoadingWatchlist && watchlist.isEmpty()) || isSearching) {
+                // 6. Live Pool Watchlist or My Bags Wallet Holdings
+                if (filter == PoolFilter.MY_BAGS) {
+                    item(key = "my_bags_panel") {
+                        MyBagsPanel(
+                            walletAddress = walletAddress,
+                            profile = seekerProfile,
+                            bags = walletBags,
+                            ruleByMint = ruleByMint,
+                            isArmingAll = isArmingAllBags,
+                            onConnectWallet = onConnectWallet,
+                            onOpenWalletProfile = onOpenWalletProfile,
+                            onArmAllBags = onArmAllBags,
+                            onSelectHolding = onSelectHolding,
+                            onConfigureHoldingRule = onConfigureHoldingRule,
+                            onOpenExitForHolding = onOpenExitForHolding,
+                        )
+                    }
+                } else if ((isLoadingWatchlist && watchlist.isEmpty()) || isSearching) {
                     item(key = "loading_skeleton") {
                         ShieldPoolSkeletonList(count = 6)
                     }
@@ -560,7 +601,7 @@ fun ShieldScreen(
                                 color = PgColors.TextPrimary,
                             )
                             Text(
-                                "SKR, SOL, JUP, and BONK pool depth on desktop.",
+                                "\$SKR + your armed guard tokens on home screen.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PgColors.TextSecondary,
                             )
@@ -976,6 +1017,237 @@ private fun PoolRow(
                     maxLines = 1,
                 )
                 PoolDepthBadge(score = pool.riskScore, grade = pool.riskGrade)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyBagsPanel(
+    walletAddress: String?,
+    profile: SeekerProfile?,
+    bags: List<WalletHolding>,
+    ruleByMint: Map<String, GuardRule>,
+    isArmingAll: Boolean,
+    onConnectWallet: () -> Unit,
+    onOpenWalletProfile: () -> Unit,
+    onArmAllBags: () -> Unit,
+    onSelectHolding: (WalletHolding) -> Unit,
+    onConfigureHoldingRule: (WalletHolding) -> Unit,
+    onOpenExitForHolding: (WalletHolding) -> Unit,
+) {
+    if (walletAddress == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(PgColors.Surface)
+                .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Connect MWA to Guard Your Bags",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = PgColors.TextPrimary,
+            )
+            Text(
+                text = "Reads SPL and Token-2022 holdings via Solana Mainnet RPC, enriches live CoinGecko liquidity, and arms -30% pool floors in 1 tap.",
+                style = MaterialTheme.typography.bodySmall,
+                color = PgColors.TextSecondary,
+            )
+            PgSolidButton(
+                onClick = onConnectWallet,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                containerColor = PgColors.TextPrimary,
+                contentColor = PgColors.BgCanvas,
+            ) {
+                Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Connect Wallet via MWA", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        return
+    }
+
+    if (bags.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(PgColors.Surface)
+                .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "0 SPL / Token-2022 Bags",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = PgColors.TextPrimary,
+                )
+                Text(
+                    text = SolanaTxUtils.truncateAddress(walletAddress, 4, 4),
+                    style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextMuted),
+                )
+            }
+            Text(
+                text = "This connected wallet has no non-stablecoin token balances on Solana Mainnet. Use the Read-Only SGT Inspector inside Wallet Profile to inspect any funded Seeker wallet, or arm \$SKR above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = PgColors.TextSecondary,
+            )
+            PgOutlineButton(
+                onClick = onOpenWalletProfile,
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                borderColor = PgColors.BorderStrong,
+            ) {
+                Text("Open Wallet & SGT Inspector", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        return
+    }
+
+    val unguardedCount = bags.count { !ruleByMint.containsKey(it.mint) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pgAnimateContentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PgColors.Surface)
+            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = profile?.portfolioTotalUsd?.let {
+                        "Wallet Portfolio · ${Formatters.formatCompactUsd(it)}"
+                    } ?: "Wallet Holdings · ${bags.size} tokens",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = PgColors.TextPrimary,
+                )
+                Text(
+                    text = if (unguardedCount > 0) {
+                        "$unguardedCount bag${if (unguardedCount == 1) "" else "s"} without a drain floor"
+                    } else {
+                        "All wallet bags armed with Drain Guard"
+                    },
+                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextSecondary),
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            PgSolidButton(
+                onClick = onArmAllBags,
+                enabled = !isArmingAll,
+                modifier = Modifier.height(34.dp),
+                containerColor = if (unguardedCount > 0) PgColors.TextPrimary else PgColors.SurfaceElevated,
+                contentColor = if (unguardedCount > 0) PgColors.BgCanvas else PgColors.TextPrimary,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                if (isArmingAll) {
+                    CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (unguardedCount > 0) "Arm All Bags" else "Re-Arm All",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+
+        bags.forEachIndexed { idx, holding ->
+            val hasRule = ruleByMint.containsKey(holding.mint)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pgClickable(targetScale = 0.99f) { onSelectHolding(holding) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TokenAvatar(
+                        symbol = holding.symbol,
+                        imageUrl = holding.imageUrl,
+                        mint = holding.mint,
+                        isSeekerNative = holding.isSeekerNative,
+                        size = 34.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = holding.symbol,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = PgColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (hasRule) {
+                                StatusTag(label = "GUARDED", color = PgColors.SeekerMintText, background = PgColors.SeekerMintBg)
+                            }
+                        }
+                        Text(
+                            text = "${Formatters.formatTokenAmount(holding.amountUi)} ${holding.symbol}" +
+                                if (holding.liquidityUsd > 0.0) " · Liq ${Formatters.formatCompactUsd(holding.liquidityUsd)}" else "",
+                            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (holding.valueUsd > 0.0) Formatters.formatCompactUsd(holding.valueUsd) else "--",
+                        style = TabularNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        holding.riskScore?.let { sc ->
+                            PoolDepthBadge(score = sc, grade = holding.riskGrade)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .pgClickable(targetScale = 0.94f) {
+                                    if (hasRule) onOpenExitForHolding(holding) else onConfigureHoldingRule(holding)
+                                },
+                            color = PgColors.SurfaceElevated,
+                            shape = RoundedCornerShape(5.dp),
+                            border = BorderStroke(1.dp, PgColors.BorderStrong),
+                        ) {
+                            Text(
+                                text = if (hasRule) "Exit" else "Guard",
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MonoCodeStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                            )
+                        }
+                    }
+                }
+            }
+            if (idx < bags.lastIndex) {
+                HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.pocketguard_seeker.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,6 +44,7 @@ import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.GuardRule
 import com.pocketguard_seeker.data.OhlcvCandle
 import com.pocketguard_seeker.data.OhlcvPeriod
+import com.pocketguard_seeker.data.RecentTrade
 import com.pocketguard_seeker.data.RiskGrade
 import com.pocketguard_seeker.data.TokenAudit
 import com.pocketguard_seeker.ui.components.CopyFeedbackBadge
@@ -274,6 +277,23 @@ fun TokenDetailScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (!audit.resolvedFromPool.isNullOrBlank()) {
+                item(key = "resolved_from_pool") {
+                    Surface(
+                        color = PgColors.Surface,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PgColors.SeekerMint.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Resolved ${audit.symbol} token mint from Solana pool ${SolanaTxUtils.truncateAddress(audit.resolvedFromPool, 6, 4)}",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.SeekerMintText),
+                        )
+                    }
+                }
+            }
+
             // Unified Hero Price + 4-Point Audit Ring + Pool Health Cross-Reference + Integrated Verdict
             item(key = "hero") {
                 Column(
@@ -389,6 +409,20 @@ fun TokenDetailScreen(
             // Consolidated 2x2 Hairline Audit Matrix
             item(key = "dimensions") {
                 AuditDimensionsGrid(audit = audit)
+            }
+
+            // Live Buy/Sell Pressure Bar + Whale Tape (CoinGecko On-Chain Trades)
+            if (audit.flow.available && (audit.flow.recentTrades.isNotEmpty() || audit.flow.sellVolumeRatio != null)) {
+                item(key = "order_flow_tape") {
+                    OrderFlowAndWhaleTapePanel(
+                        buyVolUsd = audit.flow.recentBuyVolUsd,
+                        sellVolUsd = audit.flow.recentSellVolUsd,
+                        recentBuys = audit.flow.recentBuys,
+                        recentSells = audit.flow.recentSells,
+                        sellVolumeRatio = audit.flow.sellVolumeRatio,
+                        recentTrades = audit.flow.recentTrades,
+                    )
+                }
             }
 
             // Single-Layer Risk Checklist (flat sectioned list with 1dp internal dividers)
@@ -702,6 +736,146 @@ fun AuditFindingsPanel(findings: List<AuditFinding>) {
             }
             if (idx < findings.lastIndex) {
                 HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderFlowAndWhaleTapePanel(
+    buyVolUsd: Double,
+    sellVolUsd: Double,
+    recentBuys: Int,
+    recentSells: Int,
+    sellVolumeRatio: Double?,
+    recentTrades: List<RecentTrade>,
+) {
+    val totalVol = buyVolUsd + sellVolUsd
+    val buyFraction = when {
+        totalVol > 0.0 -> (buyVolUsd / totalVol).toFloat().coerceIn(0.05f, 0.95f)
+        sellVolumeRatio != null -> (1.0 - sellVolumeRatio).toFloat().coerceIn(0.05f, 0.95f)
+        else -> 0.5f
+    }
+    val sellFraction = (1f - buyFraction).coerceAtLeast(0.05f)
+    val buyPct = ((1.0 - (sellVolumeRatio ?: (1.0 - buyFraction))) * 100.0).coerceIn(0.0, 100.0)
+    val sellPct = (100.0 - buyPct).coerceIn(0.0, 100.0)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PgColors.Surface)
+            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Live Order Flow & Whale Tape",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextSecondary),
+                )
+                Text(
+                    text = "${recentBuys}B / ${recentSells}S",
+                    style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextMuted),
+                )
+            }
+
+            // Dual Buy / Sell Volume Ratio Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(PgColors.SurfaceElevated),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(buyFraction)
+                        .fillMaxHeight()
+                        .background(PgColors.SafeGreen),
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(sellFraction)
+                        .fillMaxHeight()
+                        .background(PgColors.CriticalRed),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Buys ${Formatters.formatCompactUsd(buyVolUsd)} (${String.format(Locale.US, "%.0f%%", buyPct)})",
+                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.SafeGreen),
+                )
+                Text(
+                    text = "Sells ${Formatters.formatCompactUsd(sellVolUsd)} (${String.format(Locale.US, "%.0f%%", sellPct)})",
+                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.CriticalRed),
+                )
+            }
+        }
+
+        if (recentTrades.isNotEmpty()) {
+            HorizontalDivider(color = PgColors.Divider)
+            recentTrades.take(5).forEachIndexed { idx, trade ->
+                val isBuy = trade.side.equals("BUY", ignoreCase = true)
+                val sideColor = if (isBuy) PgColors.SafeGreen else PgColors.CriticalRed
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusTag(
+                            label = if (isBuy) "BUY" else "SELL",
+                            color = sideColor,
+                            background = if (isBuy) PgColors.SafeBg else PgColors.CriticalBg,
+                        )
+                        val volText = if (trade.volumeUsd > 0.0 && trade.volumeUsd < 1.0) {
+                            String.format(Locale.US, "$%.2f", trade.volumeUsd)
+                        } else {
+                            Formatters.formatCompactUsd(trade.volumeUsd)
+                        }
+                        Text(
+                            text = volText,
+                            style = TabularNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (trade.priceUsd > 0.0) {
+                            Text(
+                                text = Formatters.formatPrice(trade.priceUsd),
+                                style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextSecondary),
+                            )
+                        }
+                        if (trade.timestamp.isNotBlank()) {
+                            Text(
+                                text = Formatters.formatShortTime(trade.timestamp).removeSuffix(" UTC"),
+                                style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                            )
+                        }
+                    }
+                }
+                if (idx < minOf(4, recentTrades.lastIndex)) {
+                    HorizontalDivider(color = PgColors.Divider)
+                }
             }
         }
     }

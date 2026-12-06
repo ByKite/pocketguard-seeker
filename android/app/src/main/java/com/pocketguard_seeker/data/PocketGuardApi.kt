@@ -122,6 +122,22 @@ object PocketGuardJsonParser {
                 )
             }
         }
+        val recentArr = flowObj.optJSONArray("recentTrades") ?: JSONArray()
+        val recentTrades = buildList {
+            for (i in 0 until recentArr.length()) {
+                val t = recentArr.optJSONObject(i) ?: continue
+                add(
+                    RecentTrade(
+                        side = t.optString("side", "SELL").uppercase(),
+                        txHash = t.optString("txHash", ""),
+                        fromAddress = t.optString("fromAddress", ""),
+                        volumeUsd = t.optDouble("volumeUsd", 0.0).safeDouble(),
+                        priceUsd = t.optDouble("priceUsd", 0.0).safeDouble(),
+                        timestamp = t.optString("timestamp", ""),
+                    )
+                )
+            }
+        }
         val findingsArr = a.optJSONArray("findings") ?: JSONArray()
         val findings = buildList {
             for (i in 0 until findingsArr.length()) {
@@ -196,12 +212,14 @@ object PocketGuardJsonParser {
                     largestSellUsd = flowObj.optDouble("largestSellUsd", 0.0).safeDouble(),
                     largestSellToLiqPct = flowObj.optDouble("largestSellToLiqPct", 0.0).safeDouble(),
                     whaleSells = whaleSells,
+                    recentTrades = recentTrades,
                 )
             },
             riskScore = a.optInt("riskScore", 50),
             riskGrade = RiskGrade.parse(a.optNullableString("riskGrade")),
             recommendedAction = a.optString("recommendedAction", ""),
             findings = findings,
+            resolvedFromPool = a.optNullableString("resolvedFromPool"),
         )
         return AuditResponse(audit = audit, meta = parseMeta(root.optJSONObject("meta")))
     }
@@ -224,12 +242,13 @@ object PocketGuardJsonParser {
             }
         }
         return OhlcvResponse(
-            mint = root.optString("mint", ""),
+            mint = root.optNullableString("tokenMint") ?: root.optString("mint", ""),
             poolAddress = root.optString("poolAddress", ""),
             timeframe = root.optString("timeframe", "minute"),
             aggregate = root.optInt("aggregate", 5),
             candles = candles,
             meta = parseMeta(root.optJSONObject("meta")),
+            resolvedFromPool = root.optNullableString("resolvedFromPool"),
         )
     }
 
@@ -239,14 +258,26 @@ object PocketGuardJsonParser {
         val holdings = buildList {
             for (i in 0 until hArr.length()) {
                 val h = hArr.optJSONObject(i) ?: continue
+                val mint = h.optString("mint", "")
+                val uiAmt = h.optNullableDouble("amountUi") ?: h.optNullableDouble("uiAmount") ?: 0.0
+                val rawRiskScore = if (!h.isNull("riskScore") && h.has("riskScore")) h.optInt("riskScore") else null
                 add(
                     WalletHolding(
-                        mint = h.optString("mint", ""),
-                        symbol = h.optString("symbol", "SPL"),
-                        amountUi = h.optDouble("amountUi", 0.0).safeDouble(),
+                        mint = mint,
+                        symbol = h.optNullableString("symbol") ?: if (mint == PocketGuardConstants.SKR_MINT) "SKR" else "SPL",
+                        name = h.optNullableString("name").orEmpty(),
+                        imageUrl = Formatters.sanitizeImageUrl(h.optNullableString("imageUrl")),
+                        amountUi = uiAmt.safeDouble(),
                         amountAtomic = h.optString("amountAtomic", "0"),
-                        decimals = h.optInt("decimals", 6),
-                        valueUsd = h.optDouble("valueUsd", 0.0).safeDouble(),
+                        decimals = h.optInt("decimals", Formatters.inferKnownDecimals(mint)),
+                        priceUsd = (h.optNullableDouble("priceUsd") ?: 0.0).safeDouble(),
+                        valueUsd = (h.optNullableDouble("valueUsd") ?: 0.0).safeDouble(),
+                        liquidityUsd = (h.optNullableDouble("liquidityUsd") ?: 0.0).safeDouble(),
+                        volume24hUsd = (h.optNullableDouble("volume24hUsd") ?: 0.0).safeDouble(),
+                        riskScore = rawRiskScore,
+                        riskGrade = RiskGrade.parse(h.optNullableString("riskGrade")),
+                        program = h.optNullableString("program") ?: "SPL",
+                        isSeekerNative = h.optBoolean("isSeekerNative", mint == PocketGuardConstants.SKR_MINT),
                     )
                 )
             }
@@ -260,8 +291,11 @@ object PocketGuardJsonParser {
                 skrBalance = p.optNullableDouble("skrBalance"),
                 skrPriceUsd = p.optNullableDouble("skrPriceUsd"),
                 skrValueUsd = p.optNullableDouble("skrValueUsd"),
+                solValueUsd = p.optNullableDouble("solValueUsd"),
+                portfolioTotalUsd = p.optNullableDouble("portfolioTotalUsd"),
                 isSeekerGenesisHolder = p.optNullableBoolean("isSeekerGenesisHolder"),
                 sgtMint = p.optNullableString("sgtMint"),
+                sgtExplorerUrl = p.optNullableString("sgtExplorerUrl"),
                 sgtGroupAddress = p.optString("sgtGroupAddress", PocketGuardConstants.SGT_GROUP_ADDRESS),
                 token2022Count = p.optInt("token2022Count", 0),
                 tier = p.optString("tier", "STANDARD"),
@@ -340,8 +374,12 @@ object PocketGuardJsonParser {
                 add(routeArr.optString(i, ""))
             }
         }.filter { it.isNotBlank() }
+        val inputMint = q.optString("inputMint", "")
+        val cgRef = (q.optNullableDouble("coingeckoReferencePriceUsd")
+            ?: q.optNullableDouble("coingeckoPriceUsd")
+            ?: 0.0).safeDouble()
         return EmergencyQuote(
-            inputMint = q.optString("inputMint", ""),
+            inputMint = inputMint,
             outputMint = q.optString("outputMint", PocketGuardConstants.USDC_MINT),
             inAmountAtomic = q.optString("inAmountAtomic", "100000000"),
             outAmountAtomic = q.optString("outAmountAtomic", "0"),
@@ -349,8 +387,12 @@ object PocketGuardJsonParser {
             priceImpactPct = q.optDouble("priceImpactPct", 0.0).safeDouble(),
             slippageBps = q.optInt("slippageBps", 150),
             routeLabels = routes,
-            coingeckoReferencePriceUsd = q.optDouble("coingeckoReferencePriceUsd", 0.0).safeDouble(),
+            coingeckoReferencePriceUsd = cgRef,
             coingeckoPoolLiquidityUsd = q.optDouble("coingeckoPoolLiquidityUsd", 0.0).safeDouble(),
+            inputDecimals = q.optInt("inputDecimals", Formatters.inferKnownDecimals(inputMint)),
+            inAmountUi = q.optNullableDouble("inAmountUi"),
+            effectiveExitPriceUsd = q.optNullableDouble("effectiveExitPriceUsd"),
+            coingeckoSpreadPct = q.optNullableDouble("coingeckoSpreadPct"),
         )
     }
 
@@ -394,19 +436,34 @@ object PocketGuardJsonParser {
                         riskScore = t.optInt("riskScore", 50),
                         riskGrade = RiskGrade.parse(t.optNullableString("riskGrade")),
                         isSeekerNative = t.optBoolean("isSeekerNative", false),
+                        isGuarded = t.optBoolean("isGuarded", false),
                     )
                 )
             }
         }
+        val latestAlertObj = root.optJSONObject("latestAlert")
+        val latestAlert = latestAlertObj?.let { la ->
+            val mint = la.optNullableString("tokenMint") ?: return@let null
+            WidgetAlertBanner(
+                alertId = la.optString("alertId", ""),
+                symbol = la.optString("symbol", "SKR"),
+                tokenMint = mint,
+                amountAtomic = la.optString("amountAtomic", "100000000"),
+                slippageBps = la.optInt("slippageBps", 150),
+                title = la.optString("title", root.optNullableString("latestAlertTitle").orEmpty()),
+                isTestDrill = la.optBoolean("isTestDrill", false),
+            )
+        }
         return WidgetSummary(
             shieldStatus = RiskGrade.parse(root.optNullableString("shieldStatus")),
             activeAlertCount = root.optInt("activeAlertCount", 0),
-            latestAlertTitle = root.optNullableString("latestAlertTitle"),
+            latestAlertTitle = root.optNullableString("latestAlertTitle") ?: latestAlert?.title,
             tokens = tokens,
             attribution = root.optString("attribution", PocketGuardConstants.ATTRIBUTION_TEXT),
             updatedAt = root.optString("updatedAt", ""),
             dataStatus = root.optNullableString("dataStatus") ?: "LIVE",
             deviceBound = root.optBoolean("deviceBound", false),
+            latestAlert = latestAlert,
         )
     }
 
@@ -574,6 +631,15 @@ object PocketGuardApi {
             )
         }
 
+    /**
+     * Strictly read-only SGT & holdings inspection for any Solana public key.
+     * Omits X-Device-Token so inspecting a third-party pubkey never alters device polling entitlements.
+     */
+    suspend fun inspectAnyWalletProfile(pubkey: String): SeekerProfileResponse =
+        PocketGuardJsonParser.parseSeekerProfile(
+            getJson("/api/v1/wallet/${pubkey.trim()}/seeker-profile", deviceToken = null)
+        )
+
     suspend fun requestWalletChallenge(context: Context, pubkey: String): WalletChallengeResponse =
         withDeviceAuth(context) { creds ->
             val body = JSONObject().put("pubkey", pubkey)
@@ -703,7 +769,15 @@ object PocketGuardApi {
         bitmapCache.get(cleanUrl)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val req = Request.Builder().url(cleanUrl).get().build()
+                val req = Request.Builder()
+                    .url(cleanUrl)
+                    .header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 15; Seeker) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                    )
+                    .get()
+                    .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val bytes = resp.body?.bytes() ?: return@use null

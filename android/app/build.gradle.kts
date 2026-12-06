@@ -11,18 +11,54 @@ android {
         applicationId = "com.pocketguard_seeker"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val releaseStorePath = (project.findProperty("POCKETGUARD_STORE_FILE") as String?)
+        ?: System.getenv("POCKETGUARD_STORE_FILE")
+    val releaseStorePassword = (project.findProperty("POCKETGUARD_STORE_PASSWORD") as String?)
+        ?: System.getenv("POCKETGUARD_STORE_PASSWORD")
+    val releaseKeyAlias = (project.findProperty("POCKETGUARD_KEY_ALIAS") as String?)
+        ?: System.getenv("POCKETGUARD_KEY_ALIAS")
+    val releaseKeyPassword = (project.findProperty("POCKETGUARD_KEY_PASSWORD") as String?)
+        ?: System.getenv("POCKETGUARD_KEY_PASSWORD")
+    val hasReleaseKeystore = !releaseStorePath.isNullOrBlank() &&
+        file(releaseStorePath).exists() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+    val requireReleaseSigning = (project.findProperty("REQUIRE_RELEASE_SIGNING") as String?
+        ?: System.getenv("REQUIRE_RELEASE_SIGNING")) == "1"
+    if (requireReleaseSigning && !hasReleaseKeystore) {
+        throw GradleException("REQUIRE_RELEASE_SIGNING=1 but release keystore credentials are missing or keystore file does not exist: $releaseStorePath")
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Allows installing release builds directly during local/hackathon QA if no external keystore is supplied.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -56,6 +92,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.multimult)

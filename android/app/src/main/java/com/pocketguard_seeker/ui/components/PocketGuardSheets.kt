@@ -1,11 +1,14 @@
 package com.pocketguard_seeker.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,13 +22,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -193,12 +203,19 @@ fun WalletProfileSheet(
     profile: SeekerProfile?,
     isLoading: Boolean,
     isVerifyingOwnership: Boolean,
+    readOnlyProfile: SeekerProfile?,
+    isInspectingReadOnly: Boolean,
+    readOnlyError: String?,
     onVerifyOwnership: () -> Unit,
+    onInspectReadOnlyWallet: (String) -> Unit,
+    onClearReadOnlyInspection: () -> Unit,
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val pubkeyCopy = rememberCopyFeedback(walletAddress)
+    var inspectorExpanded by remember { mutableStateOf(false) }
+    var inspectInput by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -369,18 +386,177 @@ fun WalletProfileSheet(
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PgColors.TextSecondary, strokeWidth = 2.dp)
                 }
             } else if (profile != null) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(PgColors.SurfaceSubtle)
                         .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MetricCol("SOL", profile.solBalance?.let { String.format(Locale.US, "%.4f", it) } ?: "--")
-                    MetricCol("USDC", profile.usdcBalance?.let { String.format(Locale.US, "$%.2f", it) } ?: "--")
-                    MetricCol("SKR", profile.skrBalance?.let { String.format(Locale.US, "%.1f", it) } ?: "--")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MetricCol("SOL", profile.solBalance?.let { String.format(Locale.US, "%.4f", it) } ?: "--")
+                        MetricCol("USDC", profile.usdcBalance?.let { String.format(Locale.US, "$%.2f", it) } ?: "--")
+                        MetricCol("SKR", profile.skrBalance?.let { String.format(Locale.US, "%.1f", it) } ?: "--")
+                    }
+                    if (profile.portfolioTotalUsd != null || profile.holdings.isNotEmpty()) {
+                        HorizontalDivider(color = PgColors.Divider)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Tracked SPL/Token-2022", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
+                            Text(
+                                text = profile.portfolioTotalUsd?.let {
+                                    "${profile.holdings.size} bags · ${Formatters.formatCompactUsd(it)}"
+                                } ?: "${profile.holdings.size} bags",
+                                style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextPrimary),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Read-Only SGT Inspector (for judges / users testing any Solana pubkey without MWA unlock)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pgAnimateContentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PgColors.SurfaceSubtle)
+                    .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pgClickable(targetScale = 0.99f) { inspectorExpanded = !inspectorExpanded }
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, tint = PgColors.TextSecondary, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "Inspect any pubkey (Read-Only SGT Check)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
+                        )
+                    }
+                    Icon(
+                        imageVector = if (inspectorExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = PgColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                if (inspectorExpanded) {
+                    HorizontalDivider(color = PgColors.Divider)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(13.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Read-only Solana RPC + CoinGecko lookup. Does not bind this device or unlock 10s priority polling without an MWA Ed25519 signature.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PgColors.TextMuted,
+                        )
+                        val inspectFieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PgColors.BorderStrong,
+                            unfocusedBorderColor = PgColors.Border,
+                            focusedContainerColor = PgColors.Surface,
+                            unfocusedContainerColor = PgColors.Surface,
+                            focusedTextColor = PgColors.TextPrimary,
+                            unfocusedTextColor = PgColors.TextPrimary,
+                        )
+                        OutlinedTextField(
+                            value = inspectInput,
+                            onValueChange = { inspectInput = it.trim() },
+                            label = { Text("Solana Wallet Pubkey", color = PgColors.TextSecondary) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = inspectFieldColors,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PgSolidButton(
+                                onClick = { onInspectReadOnlyWallet(inspectInput) },
+                                enabled = !isInspectingReadOnly && inspectInput.length >= 32,
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                containerColor = PgColors.TextPrimary,
+                                contentColor = PgColors.BgCanvas,
+                            ) {
+                                if (isInspectingReadOnly) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                                } else {
+                                    Text("Check SGT & Bags", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (readOnlyProfile != null) {
+                                PgOutlineButton(
+                                    onClick = {
+                                        inspectInput = ""
+                                        onClearReadOnlyInspection()
+                                    },
+                                    modifier = Modifier.height(38.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                ) {
+                                    Text("Clear", fontSize = 11.5.sp)
+                                }
+                            }
+                        }
+                        if (!readOnlyError.isNullOrBlank()) {
+                            Text(readOnlyError, style = MaterialTheme.typography.bodySmall, color = PgColors.CriticalRed)
+                        }
+                        if (readOnlyProfile != null) {
+                            val roSgt = readOnlyProfile.isSeekerGenesisHolder == true
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PgColors.Surface)
+                                    .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
+                                    .padding(11.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = SolanaTxUtils.truncateAddress(readOnlyProfile.pubkey, 6, 4),
+                                        style = MonoCodeStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                                    )
+                                    StatusTag(
+                                        label = if (roSgt) "SGT FOUND · READ-ONLY" else "NO SGT · READ-ONLY",
+                                        color = if (roSgt) PgColors.SeekerMintText else PgColors.TextSecondary,
+                                    )
+                                }
+                                ReceiptRow(
+                                    "Balances",
+                                    "SOL ${readOnlyProfile.solBalance?.let { String.format(Locale.US, "%.2f", it) } ?: "--"} · SKR ${readOnlyProfile.skrBalance?.let { Formatters.formatTokenAmount(it) } ?: "--"}",
+                                )
+                                ReceiptRow(
+                                    "SPL / T-2022 Bags",
+                                    "${readOnlyProfile.holdings.size}" + (readOnlyProfile.portfolioTotalUsd?.let { " · ${Formatters.formatCompactUsd(it)}" } ?: ""),
+                                )
+                                if (!readOnlyProfile.sgtMint.isNullOrBlank()) {
+                                    ReceiptRow("SGT Mint", SolanaTxUtils.truncateAddress(readOnlyProfile.sgtMint, 6, 4))
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -430,17 +606,30 @@ fun ThresholdConfigSheet(
     tokenMint: String,
     symbol: String,
     currentLiquidityUsd: Double,
+    decimals: Int,
+    referencePriceUsd: Double,
+    walletBalanceUi: Double?,
     existingRule: GuardRule?,
     isSaving: Boolean,
     onSave: (minLiq: Double, maxDrop5m: Double, maxWhaleSell: Double, amountAtomic: String) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
+    val safeDecimals = decimals.coerceIn(0, 12)
     val defaultLiq = existingRule?.minLiquidityUsd ?: (currentLiquidityUsd * 0.70).coerceAtLeast(10_000.0)
+    val initialUiAmount = remember(tokenMint, existingRule, safeDecimals, walletBalanceUi) {
+        when {
+            existingRule != null -> Formatters.atomicToUi(existingRule.emergencyAmountAtomic, safeDecimals)
+            walletBalanceUi != null && walletBalanceUi > 0.0 -> walletBalanceUi * 0.5
+            else -> Formatters.atomicToUi("100000000", safeDecimals).takeIf { it > 0.0 } ?: 100.0
+        }
+    }
     var minLiqText by remember(tokenMint, existingRule) { mutableStateOf(defaultLiq.toLong().toString()) }
     var maxDropText by remember(tokenMint, existingRule) { mutableStateOf((existingRule?.maxDrop5mPct ?: 8.0).toString()) }
     var maxWhaleText by remember(tokenMint, existingRule) { mutableStateOf((existingRule?.maxWhaleSellUsd ?: 25_000.0).toLong().toString()) }
-    var amountAtomicText by remember(tokenMint, existingRule) { mutableStateOf(existingRule?.emergencyAmountAtomic ?: "100000000") }
+    var amountUiText by remember(tokenMint, existingRule, initialUiAmount) {
+        mutableStateOf(Formatters.formatPlainInputAmount(initialUiAmount, safeDecimals))
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -577,16 +766,90 @@ fun ThresholdConfigSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = amountAtomicText,
-                onValueChange = { amountAtomicText = it.filter { c -> c.isDigit() } },
-                label = { Text("Emergency Exit Amount (atomic units)", color = PgColors.TextSecondary) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(8.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = fieldColors,
-            )
+            val parsedAmountUi = amountUiText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+            val hasWalletBalance = walletBalanceUi != null && walletBalanceUi > 0.0
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amountUiText,
+                    onValueChange = { raw ->
+                        val filtered = raw.filter { c -> c.isDigit() || c == '.' }
+                        if (filtered.count { it == '.' } <= 1) amountUiText = filtered
+                    },
+                    label = { Text("Emergency Exit Amount ($symbol)", color = PgColors.TextSecondary) },
+                    supportingText = {
+                        val estUsd = if (referencePriceUsd > 0.0 && parsedAmountUi > 0.0) {
+                            "≈ ${Formatters.formatCompactUsd(parsedAmountUi * referencePriceUsd)} USD"
+                        } else null
+                        val balHint = if (hasWalletBalance) {
+                            "Wallet: ${Formatters.formatTokenAmount(walletBalanceUi)} $symbol"
+                        } else {
+                            "Dry-run size (0 $symbol in wallet)"
+                        }
+                        Text(
+                            text = listOfNotNull(estUsd, balHint).joinToString(" · "),
+                            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = fieldColors,
+                )
+
+                val presets = if (hasWalletBalance) {
+                    listOf(
+                        "25%" to (walletBalanceUi * 0.25),
+                        "50%" to (walletBalanceUi * 0.50),
+                        "MAX" to walletBalanceUi,
+                    )
+                } else if (referencePriceUsd > 0.0) {
+                    listOf(
+                        "\$10 Dry-Run" to (10.0 / referencePriceUsd),
+                        "\$50 Dry-Run" to (50.0 / referencePriceUsd),
+                        "\$100 Dry-Run" to (100.0 / referencePriceUsd),
+                    )
+                } else {
+                    listOf(
+                        "100 $symbol" to 100.0,
+                        "500 $symbol" to 500.0,
+                        "1K $symbol" to 1000.0,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    presets.forEach { (presetLabel, presetUi) ->
+                        val selected = parsedAmountUi > 0.0 && abs(parsedAmountUi - presetUi) <= maxOf(0.0001, presetUi * 0.015)
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .pgClickable(targetScale = 0.96f) {
+                                    amountUiText = Formatters.formatPlainInputAmount(presetUi, safeDecimals)
+                                },
+                            color = if (selected) PgColors.SurfaceElevated else PgColors.SurfaceSubtle,
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, if (selected) PgColors.BorderStrong else PgColors.Border),
+                        ) {
+                            Text(
+                                text = presetLabel,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                style = MonoCodeStyle.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -605,11 +868,14 @@ fun ThresholdConfigSheet(
                 }
                 PgSolidButton(
                     onClick = {
+                        val uiVal = amountUiText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: initialUiAmount
+                        val atomic = Formatters.uiToAtomic(uiVal, safeDecimals)
+                            .takeIf { it.isNotBlank() && it != "0" } ?: "100000000"
                         onSave(
                             minLiqText.toDoubleOrNull() ?: defaultLiq,
                             maxDropText.toDoubleOrNull() ?: 8.0,
                             maxWhaleText.toDoubleOrNull() ?: 25_000.0,
-                            amountAtomicText.ifBlank { "100000000" },
+                            atomic,
                         )
                     },
                     enabled = !isSaving,
@@ -649,12 +915,14 @@ fun EmergencyExitSheet(
     state: ExitSheetState,
     walletAddress: String?,
     onChangeSlippage: (Int) -> Unit,
+    onChangeAmountAtomic: (String) -> Unit,
     onConnectWallet: () -> Unit,
     onSignAndSendMainnet: () -> Unit,
     onSafeSignExit: () -> Unit,
     onOpenProofs: (List<ApiProof>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val sigCopy = rememberCopyFeedback(state.receipt?.signatureBase58)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -812,10 +1080,64 @@ fun EmergencyExitSheet(
                     onOpenProofs = { onOpenProofs(state.proofs) },
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (receipt.broadcastToMainnet) {
+                        PgOutlineButton(
+                            onClick = {
+                                val url = "https://solscan.io/tx/${receipt.signatureBase58}"
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            borderColor = PgColors.BorderStrong,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Open on Solscan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    PgOutlineButton(
+                        onClick = {
+                            val modeNote = if (receipt.broadcastToMainnet) "Solana Mainnet Broadcast" else "MWA Dry-Run (${receipt.executionMode})"
+                            val shareText = buildString {
+                                append("PocketGuard Emergency Exit Receipt\n")
+                                append("Route: ${receipt.symbol} -> USDC (${String.format(Locale.US, "$%.4f", receipt.outAmountUsdc)} est.)\n")
+                                append("Mode: $modeNote\n")
+                                append("Signer: ${receipt.signerPubkey}\n")
+                                append("Signature: ${receipt.signatureBase58}\n")
+                                if (receipt.broadcastToMainnet) {
+                                    append("Solscan: https://solscan.io/tx/${receipt.signatureBase58}\n")
+                                }
+                                append(PocketGuardConstants.ATTRIBUTION_TEXT)
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "PocketGuard Exit Receipt (${receipt.symbol})")
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Exit Receipt"))
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        borderColor = PgColors.BorderStrong,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Share Receipt", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
                 PgOutlineButton(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().height(44.dp),
-                    borderColor = PgColors.BorderStrong,
+                    borderColor = PgColors.Border,
                 ) {
                     Text("Done", fontWeight = FontWeight.SemiBold)
                 }
@@ -871,10 +1193,88 @@ fun EmergencyExitSheet(
                         if (q.coingeckoReferencePriceUsd > 0.0) {
                             ReceiptRow("CoinGecko ref price", Formatters.formatPrice(q.coingeckoReferencePriceUsd))
                         }
+                        val spreadPct = q.coingeckoSpreadPct ?: run {
+                            val eff = q.effectiveExitPriceUsd
+                            val cg = q.coingeckoReferencePriceUsd
+                            if (eff != null && eff > 0.0 && cg > 0.0) ((eff - cg) / cg) * 100.0 else null
+                        }
+                        if (spreadPct != null && !memoOnly) {
+                            ReceiptRow("Jupiter vs CoinGecko", Formatters.formatPct(spreadPct))
+                        }
                         if (q.coingeckoPoolLiquidityUsd > 0.0) {
                             ReceiptRow("CoinGecko pool depth", Formatters.formatCompactUsd(q.coingeckoPoolLiquidityUsd))
                         }
-                        ReceiptRow("Exit amount (atomic)", q.inAmountAtomic)
+                        val resolvedDecimals = q.inputDecimals.takeIf { it > 0 } ?: state.request.decimals
+                        val exitUi = q.inAmountUi ?: Formatters.atomicToUi(q.inAmountAtomic, resolvedDecimals)
+                        ReceiptRow("Exit size", "${Formatters.formatTokenAmount(exitUi)} ${state.request.symbol}")
+                    }
+                }
+            }
+
+            // Human-Readable Exit Size Presets (25% / 50% / MAX from wallet, or $10 / $50 / $100 dry-run)
+            run {
+                val q = state.quote ?: tx?.quoteSummary
+                val activeDecimals = (q?.inputDecimals?.takeIf { it > 0 } ?: state.request.decimals).coerceIn(0, 12)
+                val refPrice = (q?.coingeckoReferencePriceUsd?.takeIf { it > 0.0 } ?: state.request.referencePriceUsd)
+                val currentUi = q?.inAmountUi ?: Formatters.atomicToUi(state.request.amountAtomic, activeDecimals)
+                val balUi = state.request.walletBalanceUi
+                val hasBalance = balUi != null && balUi > 0.0
+
+                val sizePresets = if (hasBalance) {
+                    listOf(
+                        "25%" to (balUi * 0.25),
+                        "50%" to (balUi * 0.50),
+                        "MAX" to balUi,
+                    )
+                } else if (refPrice > 0.0) {
+                    listOf(
+                        "\$10" to (10.0 / refPrice),
+                        "\$50" to (50.0 / refPrice),
+                        "\$100" to (100.0 / refPrice),
+                    )
+                } else {
+                    listOf(
+                        "100" to 100.0,
+                        "500" to 500.0,
+                        "1K" to 1000.0,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (hasBalance) "Exit Size" else "Dry-Run Size",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PgColors.TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sizePresets.forEach { (label, uiVal) ->
+                            val selected = currentUi > 0.0 && abs(currentUi - uiVal) <= maxOf(0.0001, uiVal * 0.02)
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .pgClickable(targetScale = 0.95f) {
+                                        val atomic = Formatters.uiToAtomic(uiVal, activeDecimals)
+                                        onChangeAmountAtomic(atomic)
+                                    },
+                                color = if (selected) PgColors.SurfaceElevated else PgColors.SurfaceSubtle,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, if (selected) PgColors.BorderStrong else PgColors.Border),
+                            ) {
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    style = MonoCodeStyle.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
+                                    ),
+                                )
+                            }
+                        }
                     }
                 }
             }

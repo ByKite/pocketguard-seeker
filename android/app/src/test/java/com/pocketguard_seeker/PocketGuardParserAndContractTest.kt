@@ -346,4 +346,151 @@ class PocketGuardParserAndContractTest {
         )
         assertEquals("https://coin-images.coingecko.com/coins/images/999/large/skr.png", alert.imageUrl)
     }
+
+    @Test
+    fun parsesEnrichedHoldingsWithBothAmountUiAndUiAmountFallback() {
+        val profile = PocketGuardJsonParser.parseSeekerProfile(
+            JSONObject("""
+                {
+                  "profile": {
+                    "pubkey": "DemoPubkey1111111111111111111111111111111111",
+                    "rpcStatus": "LIVE",
+                    "solBalance": 2.5,
+                    "solValueUsd": 350.0,
+                    "portfolioTotalUsd": 420.5,
+                    "sgtExplorerUrl": "https://solscan.io/token/SgtMint111",
+                    "holdings": [
+                      {
+                        "mint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                        "symbol": "SKR",
+                        "name": "Seeker",
+                        "imageUrl": "https://coin-images.coingecko.com/coins/images/999/large/skr.png",
+                        "amountUi": 5000.0,
+                        "uiAmount": 5000.0,
+                        "amountAtomic": "5000000000",
+                        "decimals": 6,
+                        "priceUsd": 0.008,
+                        "valueUsd": 40.0,
+                        "liquidityUsd": 450000.0,
+                        "riskScore": 84,
+                        "riskGrade": "SAFE",
+                        "program": "SPL",
+                        "isSeekerNative": true
+                      },
+                      {
+                        "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+                        "symbol": "JUP",
+                        "uiAmount": 30.5,
+                        "amountAtomic": "30500000",
+                        "decimals": 6,
+                        "valueUsd": 30.5
+                      }
+                    ]
+                  }
+                }
+            """.trimIndent())
+        ).profile
+
+        assertEquals(420.5, profile.portfolioTotalUsd!!, 0.001)
+        assertEquals("https://solscan.io/token/SgtMint111", profile.sgtExplorerUrl)
+        assertEquals(2, profile.holdings.size)
+        assertEquals(5000.0, profile.holdings[0].amountUi, 0.001)
+        assertEquals(84, profile.holdings[0].riskScore)
+        assertTrue(profile.holdings[0].isSeekerNative)
+        // Legacy uiAmount-only payload still parses accurately into amountUi
+        assertEquals(30.5, profile.holdings[1].amountUi, 0.001)
+    }
+
+    @Test
+    fun parsesRecentTradesResolvedFromPoolDynamicWidgetAndCoingeckoSpread() {
+        val audit = PocketGuardJsonParser.parseAuditResponse(
+            JSONObject("""
+                {
+                  "audit": {
+                    "mint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                    "symbol": "SKR",
+                    "resolvedFromPool": "PoolAddr11111111111111111111111111111111111",
+                    "riskScore": 86,
+                    "riskGrade": "SAFE",
+                    "flow": {
+                      "available": true,
+                      "recentBuys": 12,
+                      "recentSells": 8,
+                      "recentBuyVolUsd": 14500,
+                      "recentSellVolUsd": 9200,
+                      "sellVolumeRatio": 0.388,
+                      "largestSellUsd": 3200,
+                      "whaleSells": [],
+                      "recentTrades": [
+                        {
+                          "side": "BUY",
+                          "txHash": "5abc",
+                          "fromAddress": "WalletA",
+                          "volumeUsd": 4100.5,
+                          "priceUsd": 0.0079,
+                          "timestamp": "2026-12-06T12:00:00Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+            """.trimIndent())
+        ).audit
+
+        assertEquals("PoolAddr11111111111111111111111111111111111", audit.resolvedFromPool)
+        assertEquals(1, audit.flow.recentTrades.size)
+        assertEquals("BUY", audit.flow.recentTrades[0].side)
+        assertEquals(4100.5, audit.flow.recentTrades[0].volumeUsd, 0.01)
+
+        val widget = PocketGuardJsonParser.parseWidgetSummary(
+            JSONObject("""
+                {
+                  "shieldStatus": "ALERT_ACTIVE",
+                  "activeAlertCount": 1,
+                  "latestAlert": {
+                    "alertId": "alrt_99",
+                    "symbol": "SKR",
+                    "tokenMint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                    "amountAtomic": "250000000",
+                    "slippageBps": 150,
+                    "title": "SKR Drain Drill (-18.4%)",
+                    "isTestDrill": true
+                  },
+                  "tokens": [
+                    {
+                      "mint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                      "symbol": "SKR",
+                      "priceUsd": 0.0078,
+                      "riskScore": 84,
+                      "riskGrade": "SAFE",
+                      "isSeekerNative": true,
+                      "isGuarded": true
+                    }
+                  ]
+                }
+            """.trimIndent())
+        )
+        assertTrue(widget.tokens[0].isGuarded)
+        assertEquals("alrt_99", widget.latestAlert?.alertId)
+        assertEquals("250000000", widget.latestAlert?.amountAtomic)
+
+        val quote = PocketGuardJsonParser.parseQuote(
+            JSONObject("""
+                {
+                  "inputMint": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+                  "inAmountAtomic": "100000000",
+                  "outAmountUsdc": 0.775,
+                  "inputDecimals": 6,
+                  "inAmountUi": 100.0,
+                  "effectiveExitPriceUsd": 0.00775,
+                  "coingeckoPriceUsd": 0.0078,
+                  "coingeckoSpreadPct": -0.64
+                }
+            """.trimIndent())
+        )
+        assertEquals(6, quote.inputDecimals)
+        assertEquals(100.0, quote.inAmountUi!!, 0.001)
+        assertEquals(0.0078, quote.coingeckoReferencePriceUsd, 0.00001)
+        assertEquals(-0.64, quote.coingeckoSpreadPct!!, 0.001)
+    }
 }

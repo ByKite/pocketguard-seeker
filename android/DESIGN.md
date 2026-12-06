@@ -1,4 +1,4 @@
-# PocketGuard Android design system (v1.3.0)
+# PocketGuard Android design system (v1.4.0)
 
 - Surface mode: `Operate`
 - Platform: native Android (Kotlin, Jetpack Compose, Material 3, Coil 3, Jetpack Glance 4x2 widget)
@@ -66,4 +66,17 @@ Color rules:
 
 ### 2.7 Glance 4x2 home-screen widget
 - Downloads, center-crops into circular `72x72px` PNGs with a subtle border ring, and caches token icons (`SKR / SOL / JUP / BONK`) under `filesDir/widget_icons/` during background refreshes so icons stay crisp offline (with deterministic circular monogram bitmap fallback when no remote icon exists).
-- Pairs circular avatars with subscript-zero pricing, compact alert-aware padding, and persistent `Data by CoinGecko API` attribution.
+## 3. v1.4.0 upgrades
+
+### 3.1 Human-readable exit sizing and My Bags
+- Removed raw atomic-unit inputs from `ThresholdConfigSheet` and `EmergencyExitSheet`. Both sheets accept human-readable token amounts alongside quick presets (`25% / 50% / MAX` when wallet balance is positive, or `$10 / $50 / $100` dry-run sizes on empty test wallets) and display a live `Jupiter vs CoinGecko` price spread readout.
+- Added a `My Bags` filter pill to `ShieldScreen` backed by CoinGecko-enriched Solana RPC holdings (`amountUi`, USD value, tiered pool score) with a 1-tap `Arm All Bags` control and an informative zero-balance prompt linking directly into the Read-Only SGT Inspector.
+
+### 3.2 Lock-screen alerts and overnight reliability
+- Upgraded `GuardNotifications` with circular token bitmap `LargeIcon`s (via shared `TokenAvatarBitmapCache`), concise non-truncating titles, and two direct actions (`Emergency Exit` and `Audit Pool`).
+- Added 15-minute `GuardKeepAliveWorker` WorkManager fallback, Android 15 `onTimeout` foreground-service handoff, `GuardBootReceiver` reboot recovery, a `DrainGuardTileService` Quick Settings tile, and static launcher shortcuts (`shortcuts.xml`) for `Scan QR Audit`, `Drain Drill`, and `Exit $SKR`.
+
+### 3.3 Pool reverse lookup, order flow tape, and dynamic Glance widget
+- `TokenDetailScreen` and `ScanScreen` display a `Resolved from pool` provenance line when auditing a Solana DEX pool URL or pool address, and `TokenDetailScreen` adds a two-tone buy/sell volume bar with a newest-first 5-row whale trade tape.
+- The 4x2 Glance widget marks armed tokens with an inline `ARM` indicator and wires its active alert banner (`EXIT`) directly to `pocketguard://exit` using `latestAlert`.
+- `WalletProfileSheet` adds a collapsible `Inspect any pubkey (Read-Only SGT Check)` panel for zero-balance reviewers without granting priority polling without an MWA Ed25519 signature, and `EmergencyExitSheet` receipts include `Open on Solscan` (mainnet) and `Share Receipt`.

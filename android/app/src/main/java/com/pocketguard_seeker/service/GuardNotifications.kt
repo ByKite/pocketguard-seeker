@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -21,6 +22,7 @@ import com.pocketguard_seeker.R
 import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.GuardAlert
 import com.pocketguard_seeker.data.PocketGuardConstants
+import com.pocketguard_seeker.data.TokenAvatarBitmapCache
 import com.pocketguard_seeker.wallet.SolanaTxUtils
 import java.util.Locale
 
@@ -106,8 +108,14 @@ object GuardNotifications {
         .appendQueryParameter("title", alert.title)
         .build()
 
+    fun buildAuditDeepLinkUri(tokenMint: String): Uri = Uri.Builder()
+        .scheme("pocketguard")
+        .authority("token")
+        .appendQueryParameter("mint", tokenMint)
+        .build()
+
     @Synchronized
-    fun showDrainAlert(context: Context, alert: GuardAlert): Boolean = runCatching {
+    fun showDrainAlert(context: Context, alert: GuardAlert, largeIcon: Bitmap? = null): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -138,28 +146,40 @@ object GuardNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val auditUri = buildAuditDeepLinkUri(alert.tokenMint)
+        val auditIntent = Intent(Intent.ACTION_VIEW, auditUri, context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val auditPending = PendingIntent.getActivity(
+            context,
+            reqCode + 20000,
+            auditIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val liq = Formatters.formatCompactUsd(alert.metrics.liveLiquidityUsd)
         val usdcEst = alert.metrics.quoteOutUsdc
             ?.takeIf { it > 0.0 }
             ?.let { String.format(Locale.US, "$%.2f", it) }
         val compactTitle = when {
             alert.isTestDrill -> {
-                val drop = Formatters.formatPct(alert.metrics.simulatedDropPct ?: alert.metrics.change5mPct ?: -18.4)
-                "[DRILL] ${alert.symbol} Drain ($drop)"
+                val dropVal = alert.metrics.simulatedDropPct ?: alert.metrics.change5mPct ?: -18.4
+                val drop = String.format(Locale.US, "%+.1f%%", dropVal)
+                "${alert.symbol} Drain Drill ($drop)"
             }
-            alert.title.isNotBlank() -> alert.title
-            else -> "${alert.symbol} Liquidity Guard Alert"
+            alert.title.isNotBlank() -> alert.title.take(36)
+            else -> "${alert.symbol} Liquidity Alert"
         }
         val compactSubtitle = if (usdcEst != null) {
-            "Depth $liq · Est. $usdcEst USDC via Jupiter"
+            "Pool $liq · Est. $usdcEst USDC"
         } else {
-            "Depth $liq · Tap Emergency Exit for live Jupiter quote"
+            "Pool $liq · Tap for live USDC exit"
         }
         val poolProvenance = buildString {
             alert.poolAddress?.takeIf { it.isNotBlank() }?.let {
                 append("Pool ${SolanaTxUtils.truncateAddress(it, 4, 4)} · ")
             }
-            append("ID ${alert.alertId}")
+            append(if (alert.isTestDrill) "TEST DRILL" else "LIVE GUARD")
         }
         val summaryLine = buildString {
             append(alert.body.ifBlank { compactSubtitle })
@@ -167,8 +187,19 @@ object GuardNotifications {
             append("$poolProvenance · ${PocketGuardConstants.ATTRIBUTION_TEXT}")
         }
 
+        val tokenBitmap = largeIcon ?: runCatching {
+            TokenAvatarBitmapCache.loadCachedOrFallbackBitmap(
+                context = context,
+                mint = alert.tokenMint,
+                symbol = alert.symbol,
+                isSeekerNative = alert.tokenMint == PocketGuardConstants.SKR_MINT,
+                sizePx = 128,
+            )
+        }.getOrNull()
+
         val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_shield_stat)
+            .apply { if (tokenBitmap != null) setLargeIcon(tokenBitmap) }
             .setColor(0xFFEF4444.toInt())
             .setColorized(true)
             .setContentTitle(compactTitle)
@@ -176,7 +207,6 @@ object GuardNotifications {
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText(summaryLine)
-                    .setSummaryText(if (alert.isTestDrill) "TEST DRILL · ${alert.symbol}" else "LIVE GUARD · ${alert.symbol}")
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -188,8 +218,13 @@ object GuardNotifications {
             .setContentIntent(exitPending)
             .addAction(
                 R.drawable.ic_shield_stat,
-                "Emergency Exit to USDC",
+                "Emergency Exit",
                 exitPending
+            )
+            .addAction(
+                0,
+                "Audit Pool",
+                auditPending
             )
             .build()
 

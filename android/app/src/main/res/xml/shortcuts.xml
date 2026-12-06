@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan_qr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_stat"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocketguard://scan"
+            android:targetPackage="com.pocketguard_seeker"
+            android:targetClass="com.pocketguard_seeker.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="drain_drill"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_stat"
+        android:shortcutShortLabel="@string/shortcut_drill_short"
+        android:shortcutLongLabel="@string/shortcut_drill_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocketguard://drill"
+            android:targetPackage="com.pocketguard_seeker"
+            android:targetClass="com.pocketguard_seeker.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="exit_skr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shield_stat"
+        android:shortcutShortLabel="@string/shortcut_exit_skr_short"
+        android:shortcutLongLabel="@string/shortcut_exit_skr_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocketguard://exit?mint=SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3&amp;symbol=SKR&amp;amount=100000000&amp;slippage=150"
+            android:targetPackage="com.pocketguard_seeker"
+            android:targetClass="com.pocketguard_seeker.MainActivity" />
+    </shortcut>
+</shortcuts>

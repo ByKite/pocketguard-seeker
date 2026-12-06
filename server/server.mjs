@@ -9,16 +9,19 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { z } from 'zod';
+import packageInfo from './package.json' with { type: 'json' };
 import {
   ATTRIBUTION,
   ATTRIBUTION_URL,
   KNOWN_MINTS,
   backfillPoolRowsTokenMeta,
+  computeQuickPoolRiskScore,
   computeTokenRiskAudit,
   extractIncludedTokenMap,
   extractMintFromRelId,
   fetchFeaturedWatchlist,
   fetchMultiTokensMeta,
+  fetchPoolByAddress,
   fetchPoolOhlcv,
   fetchPoolTrades,
   fetchTokenInfo,
@@ -27,6 +30,7 @@ import {
   getCoinGeckoStats,
   isCoinGeckoConfigured,
   normalizePoolRow,
+  resolveMintFromPoolPayload,
   resolveTargetTokenPriceUsd,
   searchSolanaPools,
   selectBestPoolForMint,
@@ -35,6 +39,8 @@ import {
 import {
   SGT_GROUP_ADDRESS,
   buildEmergencyExitTransaction,
+  computeEmergencyExitQuoteMetrics,
+  fetchEmergencyExitQuoteContext,
   fetchJupiterQuote,
   fetchMintAuthorityInfo,
   fetchSeekerWalletProfile,
@@ -63,6 +69,7 @@ import {
 } from './lib/auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const { version } = packageInfo;
 
 function loadLocalEnv() {
   const envPath = path.join(__dirname, '.env');
@@ -82,6 +89,7 @@ loadLocalEnv();
 
 const startedAt = Date.now();
 const rateWindow = new Map();
+const DEFAULT_WIDGET_MINTS = [KNOWN_MINTS.SKR, KNOWN_MINTS.SOL, KNOWN_MINTS.JUP, KNOWN_MINTS.BONK];
 
 const FAVICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#080b0f"/><path d="M16 5l9 4v7c0 5.5-3.8 9.8-9 11-5.2-1.2-9-5.5-9-11V9l9-4z" fill="none" stroke="#10b981" stroke-width="2.2"/><path d="M12.5 16.2l2.3 2.3 4.7-5" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -104,7 +112,7 @@ function authenticateDevice(c, { required = true, allowQuery = false } = {}) {
     if (!required) return { ok: true, authenticated: false, deviceId: null };
     return {
       ok: false,
-      status: 401,
+      status: /** @type {const} */ (401),
       error: 'Valid device token required. Call POST /api/v1/device/register and send X-Device-Token.',
     };
   }
@@ -112,11 +120,45 @@ function authenticateDevice(c, { required = true, allowQuery = false } = {}) {
   if (!verified.valid) {
     return {
       ok: false,
-      status: 401,
+      status: /** @type {const} */ (401),
       error: 'Invalid or tampered device token.',
     };
   }
   return { ok: true, authenticated: true, deviceId: verified.deviceId };
+}
+
+async function tryResolvePoolMint(inputAddr, proofs) {
+  try {
+    const { data, proof } = await fetchPoolByAddress(inputAddr);
+    const mint = resolveMintFromPoolPayload(data);
+    if (mint !== inputAddr && isValidSolanaAddress(mint)) {
+      proofs.push(proof);
+      return mint;
+    }
+  } catch {
+    // Keep the direct lookup's result if the pool index is unavailable.
+  }
+  return null;
+}
+
+async function fetchAuditSources(mint, proofs) {
+  const [infoRes, poolsRes, holdersRes, rpcRes] = await Promise.allSettled([
+    fetchTokenInfo(mint),
+    fetchTokenPools(mint),
+    fetchTokenTopHolders(mint, 10),
+    fetchMintAuthorityInfo(mint),
+  ]);
+  const rpcMintInfo = rpcRes.status === 'fulfilled' ? rpcRes.value : null;
+  for (const res of [infoRes, poolsRes, holdersRes]) {
+    if (res.status === 'fulfilled') proofs.push(res.value.proof);
+  }
+  if (rpcMintInfo?.rpcProof) proofs.push(rpcMintInfo.rpcProof);
+  return {
+    tokenInfo: infoRes.status === 'fulfilled' ? infoRes.value.data : null,
+    pools: poolsRes.status === 'fulfilled' ? poolsRes.value.data : null,
+    topHolders: holdersRes.status === 'fulfilled' ? holdersRes.value.data : null,
+    rpcMintInfo,
+  };
 }
 
 const solanaAddressSchema = z
@@ -239,7 +281,7 @@ export function createApp() {
     return c.json({
       ok: true,
       service: 'pocketguard-seeker-server',
-      version: '1.3.0',
+      version,
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       coingecko: getCoinGeckoStats(),
       monitor: getMonitorStats(),
@@ -263,7 +305,7 @@ export function createApp() {
       openapi: '3.1.0',
       info: {
         title: 'PocketGuard Seeker Proxy API',
-        version: '1.3.0',
+        version,
         description:
           'Server-side CoinGecko Analyst Pro proxy, Solana on-chain authority & SGT/SKR verifier, authenticated guard monitor, and Jupiter emergency-exit transaction builder for the PocketGuard Seeker Android app.',
       },
@@ -273,19 +315,49 @@ export function createApp() {
         '/api/v1/device/register': { post: { summary: 'Issue signed deviceId & X-Device-Token credentials' } },
         '/api/v1/wallet/challenge': { post: { summary: 'Issue Ed25519 ownership challenge (requires device token)' } },
         '/api/v1/wallet/verify-ownership': { post: { summary: 'Verify MWA Ed25519 signature to unlock SGT/SKR priority entitlements' } },
-        '/api/v1/watchlist/featured': { get: { summary: 'Featured SKR + active & long-tail Solana pools' } },
-        '/api/v1/search': { get: { summary: 'Search Solana pools/tokens by symbol or mint (?q=...)' } },
-        '/api/v1/token/{mint}/audit': { get: { summary: 'Full CoinGecko + Solana RPC risk verdict with degraded-data guards' } },
-        '/api/v1/token/{mint}/ohlcv': { get: { summary: 'Recent OHLCV sparkline candles' } },
-        '/api/v1/widget/summary': { get: { summary: 'Compact Android Glance Home-Screen Widget payload (optional device token for alerts)' } },
-        '/api/v1/wallet/{pubkey}/seeker-profile': { get: { summary: 'Verify SGT Token-2022, SKR, SOL & SPL balances via standard Solana RPC' } },
+        '/api/v1/watchlist/featured': { get: { summary: 'Featured SKR + active & long-tail Solana pools with tiered pool risk scores' } },
+        '/api/v1/search': { get: { summary: 'Search Solana pools/tokens by symbol or mint (?q=...), with tiered pool risk scores' } },
+        '/api/v1/token/{mint}/audit': {
+          get: {
+            summary: 'Full CoinGecko + Solana RPC risk verdict with degraded-data guards',
+            description: 'Accepts a token mint or pool address. audit.resolvedFromPool is the input pool address or null; a successful reverse lookup is recorded in meta.proofs. audit.flow.recentTrades is a newest-first list of up to 8 target-token buys and sells: side (BUY or SELL), txHash, fromAddress, volumeUsd, priceUsd and timestamp.',
+          },
+        },
+        '/api/v1/token/{mint}/ohlcv': {
+          get: {
+            summary: 'Recent OHLCV sparkline candles',
+            description: 'Accepts a token mint or pool address. mint echoes the input; tokenMint identifies the token plotted. resolvedFromPool is the input pool address or null. A successful reverse lookup is recorded in meta.proofs.',
+          },
+        },
+        '/api/v1/widget/summary': {
+          get: {
+            summary: 'Compact Android Glance Home-Screen Widget payload',
+            description: 'Public by default. With X-Device-Token and no mints query, selects SKR, enabled rule mints, and SOL/JUP/BONK as needed. tokens[].isGuarded indicates an enabled rule on the authenticated device. latestAlert is null or the newest alert within 24 hours, with alertId, symbol, tokenMint, amountAtomic, slippageBps, title, severity, isTestDrill and triggeredAt.',
+          },
+        },
+        '/api/v1/wallet/{pubkey}/seeker-profile': {
+          get: {
+            summary: 'Verify SGT Token-2022, SKR, SOL & SPL balances via standard Solana RPC',
+            description: 'profile adds nullable sgtExplorerUrl, solValueUsd and portfolioTotalUsd. Up to 15 holdings are ordered by SKR first, then USD value (unknown last), then token amount. Each holding has mint, symbol, name, imageUrl, amountUi and its alias uiAmount, amountAtomic, decimals, priceUsd, valueUsd, liquidityUsd, volume24hUsd, riskScore, riskGrade, program and isSeekerNative. Missing market data yields null values and riskGrade UNKNOWN when liquidity is unavailable.',
+          },
+        },
         '/api/v1/guard/rules': { get: { summary: 'List device watch rules (auth)' }, post: { summary: 'Upsert device watch rule (auth)' } },
         '/api/v1/guard/rules/{mint}': { delete: { summary: 'Delete device watch rule (auth)' } },
         '/api/v1/guard/alerts': { get: { summary: 'Poll device alert feed (auth)' } },
         '/api/v1/guard/stream': { get: { summary: 'Real-time SSE alert stream (auth via header or ?deviceToken=...)' } },
         '/api/v1/guard/test-drill': { post: { summary: 'Trigger live-quoted TEST DRILL drain alert (auth)' } },
-        '/api/v1/swap/emergency-exit/quote': { post: { summary: 'Jupiter quote + target-side CoinGecko cross-check' } },
-        '/api/v1/swap/emergency-exit/tx': { post: { summary: 'Unsigned Jupiter swap tx + sign-only Memo preview tx for MWA' } },
+        '/api/v1/swap/emergency-exit/quote': {
+          post: {
+            summary: 'Jupiter quote + target-side CoinGecko cross-check',
+            description: 'quoteSummary and the existing quote key contain the same fields, including inputDecimals, inAmountUi, effectiveExitPriceUsd (USDC outputs only), coingeckoPriceUsd and coingeckoSpreadPct. Unavailable price comparisons are null.',
+          },
+        },
+        '/api/v1/swap/emergency-exit/tx': {
+          post: {
+            summary: 'Unsigned Jupiter swap tx + sign-only Memo preview tx for MWA',
+            description: 'quoteSummary includes inputDecimals, inAmountUi, effectiveExitPriceUsd (USDC outputs only), coingeckoPriceUsd and coingeckoSpreadPct. Unavailable quotes or price comparisons produce null for the affected fields.',
+          },
+        },
       },
     });
   });
@@ -399,35 +471,27 @@ export function createApp() {
   });
 
   app.get('/api/v1/token/:mint/audit', async (c) => {
-    const mint = c.req.param('mint');
-    if (!isValidSolanaAddress(mint)) {
+    const inputAddr = c.req.param('mint');
+    if (!isValidSolanaAddress(inputAddr)) {
       return c.json({ error: 'Invalid Solana token mint address' }, 400);
     }
     try {
       const proofs = [];
-      const [infoRes, poolsRes, holdersRes, rpcMintInfo] = await Promise.allSettled([
-        fetchTokenInfo(mint),
-        fetchTokenPools(mint),
-        fetchTokenTopHolders(mint, 10),
-        fetchMintAuthorityInfo(mint),
-      ]);
-
-      const tokenInfo = infoRes.status === 'fulfilled' ? infoRes.value.data : null;
-      const pools = poolsRes.status === 'fulfilled' ? poolsRes.value.data : null;
-      const topHolders = holdersRes.status === 'fulfilled' ? holdersRes.value.data : null;
-      const rpcInfo = rpcMintInfo.status === 'fulfilled' ? rpcMintInfo.value : null;
-
-      if (infoRes.status === 'fulfilled') proofs.push(infoRes.value.proof);
-      if (poolsRes.status === 'fulfilled') proofs.push(poolsRes.value.proof);
-      if (holdersRes.status === 'fulfilled') proofs.push(holdersRes.value.proof);
-      if (rpcInfo?.rpcProof) proofs.push(rpcInfo.rpcProof);
-
-      if (!tokenInfo && !pools) {
+      let mint = inputAddr;
+      let sources = await fetchAuditSources(inputAddr, proofs);
+      if (!sources.tokenInfo?.data && !selectBestPoolForMint(sources.pools, inputAddr)) {
+        const resolvedMint = await tryResolvePoolMint(inputAddr, proofs);
+        if (resolvedMint) {
+          mint = resolvedMint;
+          sources = await fetchAuditSources(mint, proofs);
+        }
+      }
+      if (!sources.tokenInfo && !sources.pools) {
         return c.json({ error: 'Token not found on Solana on-chain index' }, 404);
       }
 
       let trades = null;
-      const bestPool = selectBestPoolForMint(pools, mint);
+      const bestPool = selectBestPoolForMint(sources.pools, mint);
       const topPoolAddress = bestPool?.attributes?.address;
       if (topPoolAddress) {
         try {
@@ -441,15 +505,12 @@ export function createApp() {
 
       const audit = computeTokenRiskAudit({
         mint,
-        tokenInfo,
-        pools,
-        topHolders,
+        ...sources,
         trades,
-        rpcMintInfo: rpcInfo,
       });
 
       return c.json({
-        audit,
+        audit: { ...audit, resolvedFromPool: mint === inputAddr ? null : inputAddr },
         meta: {
           attribution: ATTRIBUTION,
           attributionUrl: ATTRIBUTION_URL,
@@ -463,8 +524,8 @@ export function createApp() {
   });
 
   app.get('/api/v1/token/:mint/ohlcv', async (c) => {
-    const mint = c.req.param('mint');
-    if (!isValidSolanaAddress(mint)) {
+    const inputAddr = c.req.param('mint');
+    if (!isValidSolanaAddress(inputAddr)) {
       return c.json({ error: 'Invalid Solana token mint address' }, 400);
     }
     const timeframe = c.req.query('timeframe') || 'minute';
@@ -472,8 +533,26 @@ export function createApp() {
     const limit = Number(c.req.query('limit') || 36);
 
     try {
-      const poolsRes = await fetchTokenPools(mint);
-      const topPool = selectBestPoolForMint(poolsRes.data, mint);
+      const proofs = [];
+      let mint = inputAddr;
+      let directError;
+      const directPools = await fetchTokenPools(inputAddr).catch((err) => {
+        directError = err;
+        return null;
+      });
+      if (directPools) proofs.push(directPools.proof);
+      let topPool = selectBestPoolForMint(directPools?.data, inputAddr);
+      if (!topPool?.attributes?.address) {
+        const resolvedMint = await tryResolvePoolMint(inputAddr, proofs);
+        if (resolvedMint) {
+          mint = resolvedMint;
+          const resolvedPools = await fetchTokenPools(mint);
+          proofs.push(resolvedPools.proof);
+          topPool = selectBestPoolForMint(resolvedPools.data, mint);
+        } else if (directError) {
+          throw directError;
+        }
+      }
       const poolAddress = topPool?.attributes?.address;
       if (!poolAddress) {
         return c.json({ error: 'No active Solana pool found for this token' }, 404);
@@ -493,7 +572,9 @@ export function createApp() {
         .reverse();
 
       return c.json({
-        mint,
+        mint: inputAddr,
+        tokenMint: mint,
+        resolvedFromPool: mint === inputAddr ? null : inputAddr,
         poolAddress,
         tokenSide,
         timeframe,
@@ -502,7 +583,7 @@ export function createApp() {
         meta: {
           attribution: ATTRIBUTION,
           attributionUrl: ATTRIBUTION_URL,
-          proofs: [poolsRes.proof, ohlcvRes.proof],
+          proofs: [...proofs, ohlcvRes.proof],
         },
       });
     } catch (err) {
@@ -513,17 +594,42 @@ export function createApp() {
   app.get('/api/v1/widget/summary', async (c) => {
     const auth = authenticateDevice(c, { required: false, allowQuery: true });
     if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+    c.header('Cache-Control', 'private, no-store');
 
-    const rawMints = (c.req.query('mints') || '').trim();
-    const requested = rawMints
+    const guardedMints = new Set(
+      auth.authenticated ? getRules(auth.deviceId).filter((rule) => rule.enabled).map((rule) => rule.tokenMint) : [],
+    );
+    const rawMints = c.req.query('mints');
+    const requested = rawMints?.trim()
       ? rawMints
           .split(',')
           .map((s) => s.trim())
           .filter(isValidSolanaAddress)
           .slice(0, 4)
-      : [KNOWN_MINTS.SKR, KNOWN_MINTS.SOL, KNOWN_MINTS.JUP, KNOWN_MINTS.BONK];
+      : rawMints === undefined && auth.authenticated
+        ? [...new Set([KNOWN_MINTS.SKR, ...guardedMints, ...DEFAULT_WIDGET_MINTS])].slice(0, 4)
+        : DEFAULT_WIDGET_MINTS;
 
-    const activeAlerts = auth.authenticated ? getAlerts(auth.deviceId).slice(0, 3) : [];
+    const deviceAlerts = auth.authenticated ? getAlerts(auth.deviceId) : [];
+    const activeAlerts = deviceAlerts.slice(0, 3);
+    const now = Date.now();
+    const latest = deviceAlerts
+      .filter((alert) => {
+        const triggeredAt = Date.parse(alert.createdAt);
+        return triggeredAt >= now - 86_400_000 && triggeredAt <= now;
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+    const latestAlert = latest ? {
+      alertId: latest.alertId,
+      symbol: latest.symbol,
+      tokenMint: latest.tokenMint,
+      amountAtomic: latest.action?.amountAtomic ?? null,
+      slippageBps: latest.action?.slippageBps ?? null,
+      title: latest.title,
+      severity: latest.severity,
+      isTestDrill: latest.isTestDrill === true,
+      triggeredAt: latest.createdAt,
+    } : null;
 
     const proofs = [];
     const missingMints = [];
@@ -557,6 +663,7 @@ export function createApp() {
           riskGrade: row.riskGrade,
           tokenSide: row.tokenSide,
           isSeekerNative: mint === KNOWN_MINTS.SKR,
+          isGuarded: guardedMints.has(mint),
         };
       }),
     ]);
@@ -605,6 +712,7 @@ export function createApp() {
       deviceBound: auth.authenticated,
       activeAlertCount: activeAlerts.length,
       latestAlertTitle: activeAlerts[0]?.title || null,
+      latestAlert,
       missingMints,
       tokens,
       attribution: ATTRIBUTION,
@@ -623,12 +731,50 @@ export function createApp() {
     }
     try {
       const [profileRes, skrPoolsRes] = await Promise.allSettled([
-        fetchSeekerWalletProfile(pubkey),
+        fetchSeekerWalletProfile(pubkey, { holdingsLimit: Infinity }),
         fetchTokenPools(KNOWN_MINTS.SKR),
       ]);
       if (profileRes.status !== 'fulfilled') {
         throw profileRes.reason;
       }
+
+      const profile = profileRes.value;
+      const holdingMints = profile.holdings.map(({ mint }) => mint);
+      if (profile.solBalance > 0) holdingMints.push(KNOWN_MINTS.SOL);
+      const market = await fetchMultiTokensMeta(holdingMints, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+      const solPriceUsd = market?.metaByMint.get(KNOWN_MINTS.SOL)?.priceUsd;
+      const solValueUsd = profile.solBalance > 0 && solPriceUsd > 0
+        ? profile.solBalance * solPriceUsd
+        : null;
+      let portfolioTotalUsd = solValueUsd;
+      const holdings = profile.holdings.map((holding) => {
+        const meta = market?.metaByMint.get(holding.mint);
+        const priceUsd = meta?.priceUsd > 0 ? meta.priceUsd : null;
+        const liquidityUsd = meta?.liquidityUsd ?? null;
+        const volume24hUsd = meta?.volume24hUsd ?? null;
+        const valueUsd = priceUsd === null ? null : holding.uiAmount * priceUsd;
+        const risk = liquidityUsd > 0 ? computeQuickPoolRiskScore({ liquidityUsd, volume24hUsd }) : null;
+        const isSeekerNative = holding.mint === KNOWN_MINTS.SKR;
+        if (valueUsd !== null) portfolioTotalUsd = (portfolioTotalUsd ?? 0) + valueUsd;
+        return {
+          ...holding,
+          symbol: meta?.symbol || (isSeekerNative ? 'SKR' : null),
+          name: meta?.name ?? null,
+          imageUrl: meta?.imageUrl ?? null,
+          priceUsd,
+          valueUsd,
+          liquidityUsd,
+          volume24hUsd,
+          riskScore: risk?.score ?? null,
+          riskGrade: risk?.grade ?? 'UNKNOWN',
+          isSeekerNative,
+        };
+      });
+      holdings.sort((a, b) =>
+        Number(b.isSeekerNative) - Number(a.isSeekerNative) ||
+        (b.valueUsd ?? -1) - (a.valueUsd ?? -1) ||
+        b.uiAmount - a.uiAmount,
+      );
 
       const skrPool =
         skrPoolsRes.status === 'fulfilled'
@@ -639,8 +785,8 @@ export function createApp() {
       const ownershipVerified =
         auth.authenticated && isWalletVerifiedForDevice(auth.deviceId, pubkey);
       const qualifiesPriority =
-        profileRes.value.tier === 'SEEKER_GENESIS_PRIORITY' ||
-        profileRes.value.tier === 'SKR_HOLDER_PRIORITY';
+        profile.tier === 'SEEKER_GENESIS_PRIORITY' ||
+        profile.tier === 'SKR_HOLDER_PRIORITY';
       const priorityPollingSec = ownershipVerified && qualifiesPriority ? 10 : 30;
       if (auth.authenticated) {
         setDevicePriority(auth.deviceId, ownershipVerified && qualifiesPriority);
@@ -652,13 +798,16 @@ export function createApp() {
         : 'READ_ONLY_UNVERIFIED';
 
       const skrValueUsd =
-        profileRes.value.skrBalance !== null && skrPriceUsd > 0
-          ? Number((profileRes.value.skrBalance * skrPriceUsd).toFixed(4))
+        profile.skrBalance !== null && skrPriceUsd > 0
+          ? Number((profile.skrBalance * skrPriceUsd).toFixed(4))
           : null;
 
       return c.json({
         profile: {
-          ...profileRes.value,
+          ...profile,
+          holdings: holdings.slice(0, 15),
+          solValueUsd,
+          portfolioTotalUsd: portfolioTotalUsd === null ? null : Number(portfolioTotalUsd.toFixed(2)),
           ownershipVerified,
           entitlementStatus,
           priorityPollingSec,
@@ -667,7 +816,10 @@ export function createApp() {
         },
         meta: {
           attribution: ATTRIBUTION,
-          proofs: skrPoolsRes.status === 'fulfilled' ? [skrPoolsRes.value.proof] : [],
+          proofs: [
+            ...(skrPoolsRes.status === 'fulfilled' ? [skrPoolsRes.value.proof] : []),
+            ...(market?.proofs ?? []),
+          ],
           generatedAt: new Date().toISOString(),
         },
       });
@@ -793,44 +945,49 @@ export function createApp() {
     if (!parsed.success) {
       return c.json({ error: 'Invalid quote payload', issues: parsed.error.issues }, 400);
     }
+    const { inputMint, outputMint, amountAtomic, slippageBps } = parsed.data;
     try {
-      const [quoteRes, poolsRes] = await Promise.allSettled([
-        fetchJupiterQuote(parsed.data),
-        fetchTokenPools(parsed.data.inputMint),
+      const [quoteRes, poolsRes, quoteContext] = await Promise.all([
+        fetchJupiterQuote({ inputMint, outputMint, amountAtomic, slippageBps }),
+        fetchTokenPools(inputMint).catch(() => null),
+        fetchEmergencyExitQuoteContext(inputMint),
       ]);
-      if (quoteRes.status !== 'fulfilled') throw quoteRes.reason;
 
-      const proofs = [quoteRes.value.proof];
+      const proofs = [quoteRes.proof];
       let cgPriceUsd = 0;
       let cgLiquidityUsd = 0;
       let tokenSide = null;
-      if (poolsRes.status === 'fulfilled') {
-        proofs.push(poolsRes.value.proof);
-        const topPool = selectBestPoolForMint(poolsRes.value.data, parsed.data.inputMint);
+      if (poolsRes) {
+        proofs.push(poolsRes.proof);
+        const topPool = selectBestPoolForMint(poolsRes.data, inputMint);
         if (topPool) {
-          const resolved = resolveTargetTokenPriceUsd(topPool, parsed.data.inputMint);
+          const resolved = resolveTargetTokenPriceUsd(topPool, inputMint);
           cgPriceUsd = resolved.priceUsd;
           tokenSide = resolved.tokenSide;
           cgLiquidityUsd = toNum(topPool.attributes?.reserve_in_usd);
         }
       }
 
-      const quote = quoteRes.value.quote;
-      const outUsdc = parsed.data.outputMint === KNOWN_MINTS.USDC ? Number(quote.outAmount || 0) / 1e6 : null;
+      proofs.push(...quoteContext.proofs);
+      const quote = quoteRes.quote;
+      const outUsdc = outputMint === KNOWN_MINTS.USDC ? Number(quote.outAmount || 0) / 1e6 : null;
+      const quoteSummary = {
+        inputMint,
+        outputMint,
+        inAmountAtomic: quote.inAmount,
+        outAmountAtomic: quote.outAmount,
+        outAmountUsdc: outUsdc !== null ? Number(outUsdc.toFixed(4)) : null,
+        priceImpactPct: Number((toNum(quote.priceImpactPct) * 100).toFixed(4)),
+        slippageBps,
+        routeLabels: (quote.routePlan || []).map((r) => r?.swapInfo?.label).filter(Boolean),
+        coingeckoReferencePriceUsd: cgPriceUsd,
+        coingeckoPoolLiquidityUsd: cgLiquidityUsd,
+        tokenSide,
+        ...computeEmergencyExitQuoteMetrics(quote, outUsdc, quoteContext),
+      };
       return c.json({
-        quote: {
-          inputMint: parsed.data.inputMint,
-          outputMint: parsed.data.outputMint,
-          inAmountAtomic: quote.inAmount,
-          outAmountAtomic: quote.outAmount,
-          outAmountUsdc: outUsdc !== null ? Number(outUsdc.toFixed(4)) : null,
-          priceImpactPct: Number((toNum(quote.priceImpactPct) * 100).toFixed(4)),
-          slippageBps: parsed.data.slippageBps,
-          routeLabels: (quote.routePlan || []).map((r) => r?.swapInfo?.label).filter(Boolean),
-          coingeckoReferencePriceUsd: cgPriceUsd,
-          coingeckoPoolLiquidityUsd: cgLiquidityUsd,
-          tokenSide,
-        },
+        quote: quoteSummary,
+        quoteSummary,
         meta: {
           attribution: ATTRIBUTION,
           proofs,
@@ -847,22 +1004,23 @@ export function createApp() {
     if (!parsed.success) {
       return c.json({ error: 'Invalid swap tx payload', issues: parsed.error.issues }, 400);
     }
+    const { inputMint, outputMint, amountAtomic, slippageBps, userPublicKey, symbol } = parsed.data;
     try {
       let cgPriceUsd = 0;
       const extraProofs = [];
       try {
-        const poolsRes = await fetchTokenPools(parsed.data.inputMint);
+        const poolsRes = await fetchTokenPools(inputMint);
         extraProofs.push(poolsRes.proof);
-        const topPool = selectBestPoolForMint(poolsRes.data, parsed.data.inputMint);
+        const topPool = selectBestPoolForMint(poolsRes.data, inputMint);
         if (topPool) {
-          cgPriceUsd = resolveTargetTokenPriceUsd(topPool, parsed.data.inputMint).priceUsd;
+          cgPriceUsd = resolveTargetTokenPriceUsd(topPool, inputMint).priceUsd;
         }
       } catch {
         // Non-fatal
       }
 
       const built = await buildEmergencyExitTransaction({
-        ...parsed.data,
+        inputMint, outputMint, amountAtomic, slippageBps, userPublicKey, symbol,
         cgPriceUsd,
       });
 

@@ -6,7 +6,7 @@ import {
   Transaction,
   TransactionInstruction,
 } from '@solana/web3.js';
-import { KNOWN_MINTS, toNum } from './coingecko.mjs';
+import { KNOWN_MINTS, fetchMultiTokensMeta, toNum } from './coingecko.mjs';
 
 export const SGT_GROUP_ADDRESS = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
 export const TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -15,6 +15,14 @@ export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
 const SGT_BATCH_SIZE = 50;
 const rpcCache = new Map();
+const KNOWN_INPUT_DECIMALS = new Map([
+  [KNOWN_MINTS.SKR, 6],
+  [KNOWN_MINTS.SOL, 9],
+  [KNOWN_MINTS.USDC, 6],
+  [KNOWN_MINTS.USDT, 6],
+  [KNOWN_MINTS.JUP, 6],
+  [KNOWN_MINTS.BONK, 5],
+]);
 
 function getRpcUrl() {
   return (process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com').trim();
@@ -134,7 +142,7 @@ export async function fetchMintAuthorityInfo(mint, { rpcFn = solanaRpc } = {}) {
   }
 }
 
-export async function fetchSeekerWalletProfile(pubkey, { rpcFn = solanaRpc } = {}) {
+export async function fetchSeekerWalletProfile(pubkey, { rpcFn = solanaRpc, holdingsLimit = 15 } = {}) {
   if (!isValidSolanaAddress(pubkey)) {
     throw new Error('Invalid Solana wallet public key');
   }
@@ -185,7 +193,7 @@ export async function fetchSeekerWalletProfile(pubkey, { rpcFn = solanaRpc } = {
       if (!mint || uiAmount <= 0) continue;
       if (mint === KNOWN_MINTS.SKR) skrSpl += uiAmount;
       if (mint === KNOWN_MINTS.USDC) usdcBalance += uiAmount;
-      holdings.push({ mint, uiAmount, amountAtomic, decimals, program: 'SPL' });
+      holdings.push({ mint, amountUi: uiAmount, uiAmount, amountAtomic, decimals, program: 'SPL' });
     }
   }
 
@@ -212,6 +220,7 @@ export async function fetchSeekerWalletProfile(pubkey, { rpcFn = solanaRpc } = {
       } else {
         holdings.push({
           mint,
+          amountUi: uiAmount,
           uiAmount,
           amountAtomic: info?.tokenAmount?.amount || '0',
           decimals,
@@ -283,13 +292,14 @@ export async function fetchSeekerWalletProfile(pubkey, { rpcFn = solanaRpc } = {
     skrBalance,
     isSeekerGenesisHolder,
     sgtMint,
+    sgtExplorerUrl: sgtMint ? `https://solscan.io/token/${sgtMint}` : null,
     sgtCandidatesChecked,
     sgtGroupAddress: SGT_GROUP_ADDRESS,
     token2022Count,
     tier,
     priorityPollingSec: 30,
     recommendedPriorityPollingSec: tier === 'SEEKER_GENESIS_PRIORITY' || tier === 'SKR_HOLDER_PRIORITY' ? 10 : 30,
-    holdings: holdings.slice(0, 15),
+    holdings: holdings.slice(0, holdingsLimit),
   };
 }
 
@@ -339,6 +349,32 @@ export async function fetchJupiterQuote({
   };
 }
 
+export async function fetchEmergencyExitQuoteContext(inputMint) {
+  const [decimals, meta] = await Promise.all([
+    KNOWN_INPUT_DECIMALS.get(inputMint) ?? fetchMintAuthorityInfo(inputMint).then((info) => info?.decimals),
+    fetchMultiTokensMeta([inputMint], { signal: AbortSignal.timeout(5000) }).catch(() => null),
+  ]);
+  const priceUsd = meta?.metaByMint.get(inputMint)?.priceUsd;
+  return {
+    inputDecimals: Number.isInteger(decimals) && decimals >= 0 && decimals <= 255 ? decimals : 6,
+    coingeckoPriceUsd: priceUsd > 0 ? priceUsd : null,
+    proofs: meta?.proofs ?? [],
+  };
+}
+
+export function computeEmergencyExitQuoteMetrics(quote, outAmountUsdc, { inputDecimals, coingeckoPriceUsd }) {
+  const inAmountUi = quote?.inAmount != null
+    ? Number((Number(quote.inAmount) / (10 ** inputDecimals)).toFixed(Math.min(inputDecimals, 6)))
+    : null;
+  const effectiveExitPriceUsd = inAmountUi > 0 && outAmountUsdc > 0
+    ? Number((outAmountUsdc / inAmountUi).toFixed(8))
+    : null;
+  const coingeckoSpreadPct = effectiveExitPriceUsd && coingeckoPriceUsd > 0
+    ? Number((((effectiveExitPriceUsd - coingeckoPriceUsd) / coingeckoPriceUsd) * 100).toFixed(2))
+    : null;
+  return { inputDecimals, inAmountUi, effectiveExitPriceUsd, coingeckoPriceUsd, coingeckoSpreadPct };
+}
+
 export async function buildMemoGuardTransaction({ userPublicKey, memoText, rpcFn = solanaRpc }) {
   const payer = new PublicKey(userPublicKey);
   const { result } = await rpcFn('getLatestBlockhash', [{ commitment: 'confirmed' }]);
@@ -379,6 +415,7 @@ export async function buildEmergencyExitTransaction(
     quoteFn = fetchJupiterQuote,
     swapFetchFn = null,
     memoBuilderFn = buildMemoGuardTransaction,
+    quoteContextFn = fetchEmergencyExitQuoteContext,
   } = {},
 ) {
   if (!isValidSolanaAddress(userPublicKey)) {
@@ -389,6 +426,7 @@ export async function buildEmergencyExitTransaction(
   }
 
   const proofs = [];
+  const quoteContextPromise = quoteContextFn(inputMint);
   let quote = null;
   let quoteError = null;
 
@@ -461,8 +499,9 @@ export async function buildEmergencyExitTransaction(
   const hasMemoTx = Boolean(memoPayload?.serializedBase64);
 
   if (!hasSwapTx && !hasMemoTx) {
+    const memoError = memoRes.status === 'rejected' ? memoRes.reason?.message : null;
     throw new Error(
-      `Failed to build unsigned Solana transaction (${quoteError || swapError || memoRes.reason?.message || 'unknown error'})`,
+      `Failed to build unsigned Solana transaction (${quoteError || swapError || memoError || 'unknown error'})`,
     );
   }
 
@@ -484,6 +523,8 @@ export async function buildEmergencyExitTransaction(
       'Connected wallet failed mainnet simulation (for example a 0-balance Fake Wallet). Use MWA signTransactions dry-run preview; do not broadcast.';
   }
 
+  const quoteContext = await quoteContextPromise;
+  proofs.push(...quoteContext.proofs);
   return {
     txMode,
     canBroadcastSwap,
@@ -505,6 +546,7 @@ export async function buildEmergencyExitTransaction(
       slippageBps,
       routeLabels: (quote?.routePlan || []).map((r) => r?.swapInfo?.label).filter(Boolean),
       quoteError,
+      ...computeEmergencyExitQuoteMetrics(quote, outAmountUsdc, quoteContext),
     },
     proofs,
   };

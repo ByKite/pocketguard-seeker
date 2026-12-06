@@ -19,6 +19,8 @@ import com.pocketguard_seeker.data.PocketGuardConstants
 import com.pocketguard_seeker.data.PoolItem
 import com.pocketguard_seeker.data.SeekerProfile
 import com.pocketguard_seeker.data.StreamState
+import com.pocketguard_seeker.data.TokenAvatarBitmapCache
+import com.pocketguard_seeker.data.WalletHolding
 import com.pocketguard_seeker.service.DrainGuardService
 import com.pocketguard_seeker.service.GuardNotifications
 import com.pocketguard_seeker.ui.components.ExitSheetState
@@ -50,6 +52,9 @@ data class RuleEditorTarget(
     val tokenMint: String,
     val symbol: String,
     val currentLiquidityUsd: Double,
+    val decimals: Int = Formatters.inferKnownDecimals(tokenMint),
+    val referencePriceUsd: Double = 0.0,
+    val walletBalanceUi: Double? = null,
 )
 
 data class AppUiState(
@@ -60,6 +65,9 @@ data class AppUiState(
     val seekerProfile: SeekerProfile? = null,
     val isLoadingProfile: Boolean = false,
     val showWalletSheet: Boolean = false,
+    val readOnlyInspectedProfile: SeekerProfile? = null,
+    val isInspectingReadOnlyWallet: Boolean = false,
+    val readOnlyInspectError: String? = null,
     val watchlist: List<PoolItem> = emptyList(),
     val watchlistProofs: List<ApiProof> = emptyList(),
     val isLoadingWatchlist: Boolean = true,
@@ -71,6 +79,7 @@ data class AppUiState(
     val rules: List<GuardRule> = emptyList(),
     val ruleEditor: RuleEditorTarget? = null,
     val isSavingRule: Boolean = false,
+    val isArmingAllBags: Boolean = false,
     val isRunningDrill: Boolean = false,
     val drillBanner: String? = null,
     val tokenDetail: TokenDetailUiState? = null,
@@ -158,6 +167,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeWalletSheet() {
         _uiState.update { it.copy(showWalletSheet = false) }
+    }
+
+    fun inspectReadOnlyWallet(rawInput: String) {
+        val pubkey = Formatters.extractSolanaMint(rawInput)
+        if (pubkey == null) {
+            _uiState.update {
+                it.copy(
+                    readOnlyInspectError = "Enter a valid Solana wallet public key (32–44 Base58 chars).",
+                    readOnlyInspectedProfile = null,
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingReadOnlyWallet = true,
+                    readOnlyInspectError = null,
+                )
+            }
+            runCatching { PocketGuardApi.inspectAnyWalletProfile(pubkey) }
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isInspectingReadOnlyWallet = false,
+                            readOnlyInspectedProfile = resp.profile,
+                            readOnlyInspectError = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isInspectingReadOnlyWallet = false,
+                            readOnlyInspectedProfile = null,
+                            readOnlyInspectError = "Read-only lookup failed: ${err.message}",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearReadOnlyInspection() {
+        _uiState.update {
+            it.copy(
+                readOnlyInspectedProfile = null,
+                readOnlyInspectError = null,
+                isInspectingReadOnlyWallet = false,
+            )
+        }
     }
 
     fun connectWallet(host: ComponentActivity) = host.lifecycleScope.launch {
@@ -307,8 +366,135 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .onSuccess { list -> AlertBus.mergeHistory(appContext, list) }
     }
 
-    fun openRuleEditor(mint: String, symbol: String, liquidityUsd: Double) {
-        _uiState.update { it.copy(ruleEditor = RuleEditorTarget(mint, symbol, liquidityUsd)) }
+    private data class ResolvedTokenContext(
+        val decimals: Int,
+        val referencePriceUsd: Double,
+        val walletBalanceUi: Double?,
+    )
+
+    private fun resolveTokenContext(mint: String): ResolvedTokenContext {
+        val st = _uiState.value
+        val holding = st.seekerProfile?.holdings?.firstOrNull { it.mint == mint }
+        val pool = (st.searchResults.orEmpty() + st.watchlist).firstOrNull { it.tokenMint == mint }
+        val audit = st.tokenDetail?.audit?.takeIf { it.mint == mint }
+            ?: st.scan.audit?.takeIf { it.mint == mint }
+
+        val decimals = holding?.decimals
+            ?: audit?.decimals
+            ?: Formatters.inferKnownDecimals(mint)
+        val priceUsd = when {
+            (holding?.priceUsd ?: 0.0) > 0.0 -> holding!!.priceUsd
+            (audit?.priceUsd ?: 0.0) > 0.0 -> audit!!.priceUsd
+            (pool?.priceUsd ?: 0.0) > 0.0 -> pool!!.priceUsd
+            mint == PocketGuardConstants.SKR_MINT && (st.seekerProfile?.skrPriceUsd ?: 0.0) > 0.0 ->
+                st.seekerProfile!!.skrPriceUsd!!
+            else -> 0.0
+        }
+        val balanceUi = when {
+            holding != null -> holding.amountUi
+            mint == PocketGuardConstants.SOL_MINT -> st.seekerProfile?.solBalance
+            mint == PocketGuardConstants.SKR_MINT -> st.seekerProfile?.skrBalance
+            else -> null
+        }
+        return ResolvedTokenContext(
+            decimals = decimals,
+            referencePriceUsd = priceUsd,
+            walletBalanceUi = balanceUi,
+        )
+    }
+
+    fun openRuleEditor(
+        mint: String,
+        symbol: String,
+        liquidityUsd: Double,
+        decimals: Int? = null,
+        referencePriceUsd: Double? = null,
+        walletBalanceUi: Double? = null,
+    ) {
+        val ctx = resolveTokenContext(mint)
+        _uiState.update {
+            it.copy(
+                ruleEditor = RuleEditorTarget(
+                    tokenMint = mint,
+                    symbol = symbol,
+                    currentLiquidityUsd = liquidityUsd,
+                    decimals = decimals ?: ctx.decimals,
+                    referencePriceUsd = referencePriceUsd ?: ctx.referencePriceUsd,
+                    walletBalanceUi = walletBalanceUi ?: ctx.walletBalanceUi,
+                )
+            )
+        }
+    }
+
+    fun openRuleEditorForHolding(holding: WalletHolding) {
+        openRuleEditor(
+            mint = holding.mint,
+            symbol = holding.symbol,
+            liquidityUsd = holding.liquidityUsd.takeIf { it > 0.0 } ?: 25_000.0,
+            decimals = holding.decimals,
+            referencePriceUsd = holding.priceUsd,
+            walletBalanceUi = holding.amountUi,
+        )
+    }
+
+    fun armAllHoldings() {
+        val profile = _uiState.value.seekerProfile ?: return
+        val targets = profile.holdings.filter { h ->
+            h.mint.isNotBlank() &&
+                h.amountUi > 0.0 &&
+                h.mint !in PocketGuardConstants.STABLECOIN_MINTS
+        }.take(8)
+        if (targets.isEmpty() || _uiState.value.isArmingAllBags) {
+            if (targets.isEmpty()) {
+                _uiState.update { it.copy(toastMessage = "No non-stablecoin bags found in connected wallet") }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isArmingAllBags = true) }
+            var armedCount = 0
+            val savedRules = mutableListOf<GuardRule>()
+            for (h in targets) {
+                val floorLiq = if (h.liquidityUsd > 0.0) {
+                    (h.liquidityUsd * 0.70).coerceAtLeast(10_000.0)
+                } else {
+                    15_000.0
+                }
+                val atomic = h.amountAtomic.takeIf { it.isNotBlank() && it != "0" }
+                    ?: Formatters.uiToAtomic(h.amountUi, h.decimals)
+                runCatching {
+                    PocketGuardApi.upsertGuardRule(
+                        context = appContext,
+                        tokenMint = h.mint,
+                        symbol = h.symbol.ifBlank { "SPL" },
+                        minLiquidityUsd = floorLiq,
+                        maxDrop5mPct = 8.0,
+                        maxWhaleSellUsd = 25_000.0,
+                        emergencyAmountAtomic = atomic,
+                    )
+                }.onSuccess { rule ->
+                    armedCount += 1
+                    savedRules.add(rule)
+                }
+            }
+            _uiState.update { st ->
+                val savedMints = savedRules.map { it.tokenMint }.toSet()
+                val merged = savedRules + st.rules.filterNot { it.tokenMint in savedMints }
+                st.copy(
+                    rules = merged,
+                    isArmingAllBags = false,
+                    toastMessage = if (armedCount > 0) {
+                        "Armed $armedCount wallet bag${if (armedCount == 1) "" else "s"} at -30% floor"
+                    } else {
+                        "Could not arm wallet bags right now"
+                    },
+                )
+            }
+            if (armedCount > 0) {
+                startGuardService()
+                PocketGuardWidget.refreshAll(appContext)
+            }
+        }
     }
 
     fun closeRuleEditor() {
@@ -340,6 +526,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 startGuardService()
+                viewModelScope.launch { PocketGuardWidget.refreshAll(appContext) }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -361,6 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         toastMessage = "Removed ${rule.symbol} drain guard",
                     )
                 }
+                PocketGuardWidget.refreshAll(appContext)
             }
     }
 
@@ -392,7 +580,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     true
                 } else {
                     AlertBus.publishAlert(appContext, alert)
-                    GuardNotifications.showDrainAlert(appContext, alert)
+                    val largeIcon = TokenAvatarBitmapCache.loadOrFetchCircularBitmap(
+                        context = appContext,
+                        mint = alert.tokenMint,
+                        symbol = alert.symbol,
+                        imageUrl = alert.imageUrl,
+                        isSeekerNative = alert.tokenMint == PocketGuardConstants.SKR_MINT,
+                        sizePx = 128,
+                    )
+                    GuardNotifications.showDrainAlert(appContext, alert, largeIcon = largeIcon)
                 }
                 _uiState.update {
                     it.copy(
@@ -474,11 +670,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             auditRes.onSuccess { a ->
                 val ohlcv = ohlcvRes.getOrNull()
                 val combinedProofs = (a.meta.proofs + (ohlcv?.meta?.proofs ?: emptyList()))
+                val canonicalMint = a.audit.mint.ifBlank { clean }
                 _uiState.update {
                     val existingPeriod = it.tokenDetail?.ohlcvPeriod ?: initialPeriod
                     it.copy(
                         tokenDetail = TokenDetailUiState(
-                            mint = clean,
+                            mint = canonicalMint,
                             preview = resolvedPreview,
                             isLoading = false,
                             audit = a.audit,
@@ -607,14 +804,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openEmergencyExit(request: ExitRequest) {
-        _uiState.update { it.copy(exitSheet = ExitSheetState(request = request, isLoadingQuote = true)) }
-        loadExitQuoteAndTx(request, _uiState.value.walletAddress)
+        val ctx = resolveTokenContext(request.inputMint)
+        val enriched = request.copy(
+            decimals = if (request.decimals > 0) request.decimals else ctx.decimals,
+            referencePriceUsd = if (request.referencePriceUsd > 0.0) request.referencePriceUsd else ctx.referencePriceUsd,
+            walletBalanceUi = request.walletBalanceUi ?: ctx.walletBalanceUi,
+        )
+        _uiState.update { it.copy(exitSheet = ExitSheetState(request = enriched, isLoadingQuote = true)) }
+        loadExitQuoteAndTx(enriched, _uiState.value.walletAddress)
     }
 
     fun changeExitSlippage(newSlippageBps: Int) {
         val current = _uiState.value.exitSheet ?: return
         val updatedReq = current.request.copy(slippageBps = newSlippageBps)
-        _uiState.update { it.copy(exitSheet = ExitSheetState(request = updatedReq, isLoadingQuote = true)) }
+        _uiState.update { it.copy(exitSheet = current.copy(request = updatedReq, isLoadingQuote = true, error = null)) }
+        loadExitQuoteAndTx(updatedReq, _uiState.value.walletAddress)
+    }
+
+    fun changeExitAmountAtomic(newAmountAtomic: String) {
+        val current = _uiState.value.exitSheet ?: return
+        val cleaned = newAmountAtomic.filter { it.isDigit() }
+        if (cleaned.isEmpty() || cleaned == "0" || cleaned == current.request.amountAtomic) return
+        val updatedReq = current.request.copy(amountAtomic = cleaned)
+        _uiState.update { it.copy(exitSheet = current.copy(request = updatedReq, isLoadingQuote = true, error = null)) }
         loadExitQuoteAndTx(updatedReq, _uiState.value.walletAddress)
     }
 
@@ -747,6 +959,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     "alerts" -> {
                         _uiState.update { it.copy(activeTab = MainTab.ALERTS, tokenDetail = null) }
+                    }
+                    "scan" -> {
+                        _uiState.update { it.copy(activeTab = MainTab.SCAN, tokenDetail = null) }
+                    }
+                    "drill" -> {
+                        _uiState.update { it.copy(activeTab = MainTab.ALERTS, tokenDetail = null) }
+                        runDrainDrill()
                     }
                 }
             }

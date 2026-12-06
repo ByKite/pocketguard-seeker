@@ -74,6 +74,7 @@ import com.pocketguard_seeker.ui.components.pgClickable
 import com.pocketguard_seeker.ui.theme.MonoCodeStyle
 import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.TabularNumberStyle
+import com.pocketguard_seeker.wallet.SolanaTxUtils
 
 data class ScanUiState(
     val inputMint: String = "",
@@ -459,6 +460,14 @@ fun ScanScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (!audit.resolvedFromPool.isNullOrBlank()) {
+                                        Text(
+                                            text = "Resolved from pool ${SolanaTxUtils.truncateAddress(audit.resolvedFromPool, 4, 4)}",
+                                            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.SeekerMintText),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -569,7 +578,7 @@ fun ScanScreen(
                         ScanGuideRow(
                             icon = Icons.Outlined.ContentPaste,
                             title = "Paste from Clipboard",
-                            subtitle = "Auto-extracts Solana mints from DexScreener, Birdeye, or Solscan URLs.",
+                            subtitle = "Auto-extracts Solana mints and pool URLs from DexScreener, GeckoTerminal, Pump.fun, Birdeye, or Solscan.",
                             actionLabel = "Paste",
                             onClick = { pasteAndAudit() },
                         )

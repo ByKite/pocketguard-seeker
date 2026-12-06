@@ -132,7 +132,7 @@ function setCache(key, value, ttlMs) {
   cache.set(key, { value, expiresAt: Date.now() + ttlMs, fetchedAt: new Date().toISOString() });
 }
 
-export async function cgFetch(path, { ttlMs = 25000 } = {}) {
+export async function cgFetch(path, { ttlMs = 25000, signal = undefined } = {}) {
   const cfg = getConfig();
   if (!cfg.apiKey) {
     throw new Error('COINGECKO_API_KEY is not configured on the server');
@@ -162,9 +162,9 @@ export async function cgFetch(path, { ttlMs = 25000 } = {}) {
       headers: {
         [cfg.headerName]: cfg.apiKey,
         Accept: 'application/json',
-        'User-Agent': 'PocketGuard-Seeker-Proxy/1.3',
+        'User-Agent': 'PocketGuard-Seeker-Proxy/1.4',
       },
-      signal: AbortSignal.timeout(14000),
+      signal: signal ?? AbortSignal.timeout(14000),
     });
     const latencyMs = Date.now() - started;
     stats.liveCalls += 1;
@@ -272,6 +272,27 @@ export async function fetchTokenPools(mint) {
   return cgFetch(`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`, { ttlMs: 20000 });
 }
 
+export async function fetchPoolByAddress(poolAddress, { fetchFn = cgFetch } = {}) {
+  return fetchFn(
+    `/onchain/networks/solana/pools/${encodeURIComponent(poolAddress)}?include=base_token,quote_token`,
+    { ttlMs: 25000 },
+  );
+}
+
+export function resolveMintFromPoolPayload(poolPayload) {
+  const rel = poolPayload?.data?.relationships ?? poolPayload?.relationships;
+  const base = extractMintFromRelId(rel?.base_token?.data?.id);
+  const quote = extractMintFromRelId(rel?.quote_token?.data?.id);
+  if (base === KNOWN_MINTS.SKR || quote === KNOWN_MINTS.SKR) return KNOWN_MINTS.SKR;
+  if (
+    quote && (base === KNOWN_MINTS.SOL || STABLECOIN_MINTS.has(base)) &&
+    quote !== KNOWN_MINTS.SOL && !STABLECOIN_MINTS.has(quote)
+  ) {
+    return quote;
+  }
+  return base || quote;
+}
+
 export async function fetchTokenTopHolders(mint, holders = 10) {
   return cgFetch(
     `/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/top_holders?holders=${holders}`,
@@ -325,7 +346,7 @@ export function extractIncludedTokenMap(payload) {
   return map;
 }
 
-export async function fetchMultiTokensMeta(mints, { fetchFn = cgFetch } = {}) {
+export async function fetchMultiTokensMeta(mints, { fetchFn = cgFetch, signal = undefined } = {}) {
   const unique = Array.from(
     new Set((Array.isArray(mints) ? mints : []).map((m) => String(m || '').trim()).filter(Boolean)),
   ).sort();
@@ -337,7 +358,13 @@ export async function fetchMultiTokensMeta(mints, { fetchFn = cgFetch } = {}) {
   for (let i = 0; i < unique.length; i += 30) {
     const chunk = unique.slice(i, i + 30);
     const path = `/onchain/networks/solana/tokens/multi/${chunk.map(encodeURIComponent).join(',')}`;
-    const res = await fetchFn(path, { ttlMs: 300_000 });
+    let res;
+    try {
+      res = await fetchFn(path, signal ? { ttlMs: 300_000, signal } : { ttlMs: 300_000 });
+    } catch (err) {
+      if (!signal?.aborted || i === 0) throw err;
+      break;
+    }
     if (res?.proof) proofs.push(res.proof);
     const items = Array.isArray(res?.data?.data) ? res.data.data : [];
     for (const token of items) {
@@ -352,6 +379,9 @@ export async function fetchMultiTokensMeta(mints, { fetchFn = cgFetch } = {}) {
         name: attr.name ? String(attr.name).trim() : null,
         imageUrl,
         decimals: toNullableNum(attr.decimals),
+        priceUsd: toNullableNum(attr.price_usd),
+        liquidityUsd: toNullableNum(attr.total_reserve_in_usd),
+        volume24hUsd: toNullableNum(attr.volume_usd?.h24),
       });
     }
   }
@@ -474,7 +504,7 @@ export function normalizePoolRow(pool, extras = {}) {
   const symbol = extras.symbol || inferredSymbol;
 
   const liquidityUsd = toNum(attr.reserve_in_usd, 0);
-  const volume24hUsd = toNum(attr.volume_usd?.h24, 0);
+  const volume24hUsd = toNullableNum(attr.volume_usd?.h24);
   const volume1hUsd = toNum(attr.volume_usd?.h1, 0);
 
   // CoinGecko pool price_change_percentage tracks the base token; do not misattribute it to quote-side tokens.
@@ -496,13 +526,14 @@ export function normalizePoolRow(pool, extras = {}) {
     ? Math.max(0, (Date.now() - new Date(createdAt).getTime()) / 3_600_000)
     : null;
 
-  const symbolCheck = detectSuspiciousSymbol(symbol, name);
   const quickScore = computeQuickPoolRiskScore({
     liquidityUsd,
+    volume24hUsd,
     change1hPct,
     sellRatio1h,
     ageHours,
-    suspiciousSymbol: symbolCheck.suspicious,
+    symbol,
+    pairLabel: name,
   });
 
   const cleanImageUrl = sanitizeTokenImageUrl(extras.imageUrl);
@@ -522,7 +553,7 @@ export function normalizePoolRow(pool, extras = {}) {
     priceUsd,
     liquidityUsd,
     volume1hUsd,
-    volume24hUsd,
+    volume24hUsd: volume24hUsd ?? 0,
     change5mPct,
     change1hPct,
     change24hPct,
@@ -537,38 +568,39 @@ export function normalizePoolRow(pool, extras = {}) {
   };
 }
 
+const LIQUIDITY_SCORE_TIERS = [
+  [10_000_000, 96],
+  [2_000_000, 92],
+  [500_000, 88],
+  [250_000, 84],
+  [75_000, 76],
+  [20_000, 64],
+  [10_000, 50],
+];
+
 export function computeQuickPoolRiskScore({
   liquidityUsd,
-  change1hPct,
-  sellRatio1h,
-  ageHours,
+  change1hPct = null,
+  sellRatio1h = null,
+  ageHours = null,
+  symbol = '',
+  pairLabel = '',
+  volume24hUsd = null,
   suspiciousSymbol = false,
 }) {
-  if (!Number.isFinite(liquidityUsd) || liquidityUsd <= 0) {
-    return {
-      score: 18,
-      grade: 'CRITICAL',
-      summary: 'No verified pool liquidity ($0 reserve)',
-    };
-  }
-
-  let score = 92;
+  liquidityUsd = toNum(liquidityUsd);
+  let score = LIQUIDITY_SCORE_TIERS.find(([minimum]) => liquidityUsd >= minimum)?.[1] ?? 36;
   const reasons = [];
 
-  if (suspiciousSymbol) {
-    score -= 55;
+  if (suspiciousSymbol || detectSuspiciousSymbol(symbol, pairLabel).suspicious) {
+    score -= 50;
     reasons.push('Confusable or spoofed symbol detected');
   }
 
   if (liquidityUsd < 10_000) {
-    score -= 42;
-    reasons.push('Thin pool liquidity (<$10k)');
-  } else if (liquidityUsd < 50_000) {
-    score -= 24;
-    reasons.push('Low pool depth (<$50k)');
-  } else if (liquidityUsd < 250_000) {
-    score -= 10;
-    reasons.push('Moderate long-tail liquidity');
+    reasons.push('Thin liquidity (<$10K)');
+  } else if (liquidityUsd < 75_000) {
+    reasons.push('Long-tail pool depth');
   }
 
   if (change1hPct !== null && Number.isFinite(change1hPct)) {
@@ -590,12 +622,25 @@ export function computeQuickPoolRiskScore({
     }
   }
 
-  if (ageHours !== null && ageHours < 24) {
+  if (ageHours >= 4320) {
+    score += 2;
+  } else if (ageHours >= 720) {
+    score += 1;
+  } else if (ageHours !== null && ageHours < 24) {
     score -= 18;
     reasons.push('Brand-new pool (<24h)');
   } else if (ageHours !== null && ageHours < 168) {
     score -= 8;
     reasons.push('Young pool (<7d)');
+  }
+
+  if (volume24hUsd != null && liquidityUsd > 0) {
+    const turnover = volume24hUsd / liquidityUsd;
+    if (turnover < 0.02) score -= 4;
+    if (turnover > 15) score -= 6;
+  }
+  if (liquidityUsd >= 75_000 && liquidityUsd < 250_000 && reasons.length === 0) {
+    reasons.push('Moderate pool depth');
   }
 
   score = Math.max(5, Math.min(99, Math.round(score)));
@@ -628,6 +673,7 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
       largestSell: null,
       allSells: [],
       whaleSells: [],
+      recentTrades: [],
     };
   }
 
@@ -642,32 +688,41 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
   let largestSell = null;
   const allSells = [];
   const whaleSells = [];
+  const recentTrades = [];
 
-  for (const t of tradeList.slice(0, 60)) {
+  for (const [index, t] of tradeList.entries()) {
     const a = t?.attributes || {};
+    if (a.kind !== sellKind && a.kind !== buyKind) continue;
     const vol = toNum(a.volume_in_usd, 0);
-    if (a.kind === sellKind) {
+    const selling = a.kind === sellKind;
+    const entry = {
+      txHash: a.tx_hash || '',
+      fromAddress: a.tx_from_address || '',
+      volumeUsd: Number(vol.toFixed(2)),
+      priceUsd: selling
+        ? toNum(a.price_from_in_usd || a.price_to_in_usd)
+        : toNum(a.price_to_in_usd || a.price_from_in_usd),
+      timestamp: a.block_timestamp || null,
+    };
+    recentTrades.push({ side: selling ? 'SELL' : 'BUY', ...entry });
+    if (index >= 60) continue;
+
+    if (selling) {
       recentSells += 1;
       recentSellVolUsd += vol;
-      const entry = {
-        txHash: a.tx_hash || '',
-        fromAddress: a.tx_from_address || '',
-        volumeUsd: Number(vol.toFixed(2)),
-        priceUsd:
-          tokenSide === 'quote'
-            ? toNum(a.price_to_in_usd || a.price_from_in_usd)
-            : toNum(a.price_from_in_usd || a.price_to_in_usd),
-        timestamp: a.block_timestamp || null,
-      };
-      allSells.push(entry);
+      // Keep the legacy quote-side sell price fields used by existing monitor and audit clients.
+      const legacySell = tokenSide === 'quote'
+        ? { ...entry, priceUsd: toNum(a.price_to_in_usd || a.price_from_in_usd) }
+        : entry;
+      allSells.push(legacySell);
       if (vol > largestSellUsd) {
         largestSellUsd = vol;
-        largestSell = entry;
+        largestSell = legacySell;
       }
       if (vol >= whaleThresholdUsd) {
-        whaleSells.push(entry);
+        whaleSells.push(legacySell);
       }
-    } else if (a.kind === buyKind) {
+    } else {
       recentBuys += 1;
       recentBuyVolUsd += vol;
     }
@@ -689,6 +744,9 @@ export function analyzePoolTradesForMint(tradesData, { tokenSide = 'base', whale
     largestSell,
     allSells,
     whaleSells: sortedWhaleSells.slice(0, 10),
+    recentTrades: recentTrades
+      .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+      .slice(0, 8),
   };
 }
 
@@ -1005,6 +1063,7 @@ export function computeTokenRiskAudit({ mint, tokenInfo, pools, topHolders, trad
       largestSellUsd: tradeStats.largestSellUsd,
       largestSellToLiqPct: largestSellToLiqPct !== null ? Number(largestSellToLiqPct.toFixed(2)) : null,
       whaleSells: tradeStats.whaleSells.slice(0, 6),
+      recentTrades: tradeStats.recentTrades.slice(0, 8),
     },
     riskScore: boundedScore,
     riskGrade,

@@ -95,4 +95,23 @@ class SolanaTxAndFormatTest {
         assertEquals("Raydium CLMM", Formatters.formatDexName("raydium_clmm"))
         assertEquals("Solana DEX", Formatters.formatDexName(""))
     }
+
+    @Test
+    fun convertsHumanReadableTokenAmountsAndAtomicUnitsAccurately() {
+        assertEquals(9, Formatters.inferKnownDecimals(PocketGuardConstants.SOL_MINT))
+        assertEquals(6, Formatters.inferKnownDecimals(PocketGuardConstants.SKR_MINT))
+        assertEquals(5, Formatters.inferKnownDecimals(PocketGuardConstants.BONK_MINT))
+
+        assertEquals(100.0, Formatters.atomicToUi("100000000", 6), 0.0001)
+        assertEquals(0.5, Formatters.atomicToUi("500000000", 9), 0.000001)
+        assertEquals("100000000", Formatters.uiToAtomic(100.0, 6))
+        assertEquals("500000000", Formatters.uiToAtomic(0.5, 9))
+        assertEquals("125000000", Formatters.uiToAtomic(1250.0, 5))
+
+        assertEquals("12,500", Formatters.formatTokenAmount(12500.0))
+        assertEquals("150.25", Formatters.formatTokenAmount(150.25))
+        assertEquals("1.5", Formatters.formatTokenAmount(1.5))
+        assertEquals("0.0025", Formatters.formatTokenAmount(0.0025))
+        assertEquals("100", Formatters.formatPlainInputAmount(100.0, 6))
+    }
 }
