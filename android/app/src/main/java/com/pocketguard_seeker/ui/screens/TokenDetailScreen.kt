@@ -4,16 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,21 +21,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,11 +50,14 @@ import com.pocketguard_seeker.data.GuardRule
 import com.pocketguard_seeker.data.OhlcvCandle
 import com.pocketguard_seeker.data.RiskGrade
 import com.pocketguard_seeker.data.TokenAudit
-import com.pocketguard_seeker.ui.components.CoinGeckoAttributionBar
 import com.pocketguard_seeker.ui.components.OhlcvChartCanvas
+import com.pocketguard_seeker.ui.components.PgOutlineButton
+import com.pocketguard_seeker.ui.components.PgSolidButton
+import com.pocketguard_seeker.ui.components.PinnedAttributionFooter
 import com.pocketguard_seeker.ui.components.RiskScoreRing
 import com.pocketguard_seeker.ui.components.StatusTag
 import com.pocketguard_seeker.ui.components.TokenAvatar
+import com.pocketguard_seeker.ui.components.pgClickable
 import com.pocketguard_seeker.ui.theme.MonoCodeStyle
 import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.TabularNumberStyle
@@ -109,11 +109,14 @@ fun TokenDetailScreen(
                         color = PgColors.TextPrimary,
                     )
                     Row(
-                        modifier = Modifier.clickable {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Mint", state.mint))
-                            Toast.makeText(context, "Mint copied", Toast.LENGTH_SHORT).show()
-                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .pgClickable(targetScale = 0.97f, haptic = false) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Mint", state.mint))
+                                Toast.makeText(context, "Mint copied", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -125,29 +128,13 @@ fun TokenDetailScreen(
                     }
                 }
             }
-            if (state.proofs.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .clickable { onOpenProofs(state.proofs) },
-                    color = PgColors.Surface,
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, PgColors.Border),
-                ) {
-                    Text(
-                        text = "PROOFS (${state.proofs.size})",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        style = MonoCodeStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = PgColors.SeekerMint),
-                    )
-                }
-            }
         }
 
         if (state.isLoading && state.audit == null) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(color = PgColors.SeekerMint, strokeWidth = 2.dp)
-                    Text("Auditing CoinGecko pools + Solana RPC authorities…", style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
+                    CircularProgressIndicator(color = PgColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    Text("Auditing CoinGecko pools and Solana RPC authorities…", style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
                 }
             }
             return
@@ -158,7 +145,9 @@ fun TokenDetailScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(state.error ?: "Unable to load token audit.", style = MaterialTheme.typography.bodyMedium, color = PgColors.CriticalRed)
-                    OutlinedButton(onClick = onRetry) { Text("Retry") }
+                    PgOutlineButton(onClick = onRetry, modifier = Modifier.height(38.dp)) {
+                        Text("Retry", fontSize = 13.sp)
+                    }
                 }
             }
             return
@@ -167,70 +156,89 @@ fun TokenDetailScreen(
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Hero Price + Score Ring
+            // Unified Hero Price + Score Ring + Integrated Verdict Footer (eliminates redundant red alert box)
             item(key = "hero") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(PgColors.Surface)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TokenAvatar(symbol = audit.symbol, imageUrl = audit.imageUrl, isSeekerNative = audit.isSeekerNative, size = 34.dp)
-                            Column {
-                                Text(audit.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${audit.primaryPool?.pairLabel ?: audit.symbol} · ${audit.poolsCount} pools",
-                                    style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextSecondary),
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TokenAvatar(symbol = audit.symbol, imageUrl = audit.imageUrl, isSeekerNative = audit.isSeekerNative, size = 34.dp)
+                                Column {
+                                    Text(audit.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val dexSuffix = audit.primaryPool?.dex?.takeIf { it.isNotBlank() }?.let {
+                                        " · ${Formatters.formatDexName(it)}"
+                                    }.orEmpty()
+                                    Text(
+                                        "${audit.primaryPool?.pairLabel ?: audit.symbol}$dexSuffix · ${audit.poolsCount} pools",
+                                        style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = Formatters.formatPrice(audit.priceUsd),
+                                style = TabularNumberStyle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                DeltaPill("5m", audit.change5mPct)
+                                DeltaPill("1h", audit.change1hPct)
+                                DeltaPill("24h", audit.change24hPct)
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = Formatters.formatPrice(audit.priceUsd),
-                            style = TabularNumberStyle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DeltaPill("5M", audit.change5mPct)
-                            DeltaPill("1H", audit.change1hPct)
-                            DeltaPill("24H", audit.change24hPct)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 82.dp)
+                            Text(
+                                text = "4-Point Audit",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    color = PgColors.TextMuted,
+                                ),
+                            )
                         }
                     }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 84.dp)
-                        Text(
-                            text = "4-POINT AUDIT",
-                            style = MonoCodeStyle.copy(fontSize = 8.5.sp, color = PgColors.TextMuted),
-                        )
-                    }
-                }
-            }
 
-            // Recommended action banner
-            if (audit.recommendedAction.isNotBlank()) {
-                item(key = "verdict") {
-                    val c = PgColors.forGrade(audit.riskGrade)
-                    Surface(
-                        color = PgColors.bgForGrade(audit.riskGrade),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, c.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = audit.recommendedAction,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall.copy(color = PgColors.TextPrimary),
-                        )
+                    if (audit.recommendedAction.isNotBlank()) {
+                        HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+                        val dotColor = PgColors.quietForGrade(audit.riskGrade)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 5.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                            )
+                            Text(
+                                text = audit.recommendedAction,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgColors.TextSecondary,
+                            )
+                        }
                     }
                 }
             }
@@ -240,7 +248,7 @@ fun TokenDetailScreen(
                 OhlcvChartCanvas(candles = state.candles)
             }
 
-            // Four-dimension summary grid (Depth, Top-10, Authorities, Flow)
+            // Consolidated 2x2 Hairline Audit Matrix (single clean container, semantic tags only on anomalies)
             item(key = "dimensions") {
                 AuditDimensionsGrid(audit = audit)
             }
@@ -258,26 +266,27 @@ fun TokenDetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(PgColors.Surface)
-                            .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("TOP HOLDERS (ON-CHAIN)", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                            Text("Top Holders", style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextSecondary))
                             Text(
                                 audit.holders.top10Pct?.let {
-                                    "Top 10: ${String.format(Locale.US, "%.1f%%", it)}"
-                                } ?: "Top 10: --",
-                                style = MonoCodeStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
+                                    "Top 10 · ${String.format(Locale.US, "%.1f%%", it)}"
+                                } ?: "Top 10 · --",
+                                style = MonoCodeStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PgColors.TextPrimary),
                             )
                         }
                         HorizontalDivider(color = PgColors.Divider)
                         audit.holders.topHolders.take(5).forEachIndexed { idx, holder ->
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -297,48 +306,46 @@ fun TokenDetailScreen(
                     }
                 }
             }
-
-            item(key = "attribution") {
-                CoinGeckoAttributionBar(
-                    proofCount = state.proofs.size,
-                    onOpenProofs = { onOpenProofs(state.proofs) },
-                )
-            }
         }
 
-        // Pinned Dual Action Footer
+        // Pinned CoinGecko attribution strip + Dual Action Footer
+        PinnedAttributionFooter(
+            proofCount = state.proofs.size,
+            onOpenProofs = { onOpenProofs(state.proofs) },
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PgColors.Surface)
-                .border(1.dp, PgColors.Border)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .background(PgColors.BgCanvas)
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedButton(
+            PgOutlineButton(
                 onClick = { onConfigureRule(audit) },
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, PgColors.SeekerMint.copy(alpha = 0.6f)),
+                modifier = Modifier.weight(1f).height(44.dp),
+                borderColor = PgColors.BorderStrong,
+                contentPadding = PaddingValues(horizontal = 10.dp),
             ) {
-                Icon(Icons.Outlined.Shield, contentDescription = null, tint = PgColors.SeekerMint, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.Shield, contentDescription = null, tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (existingRule != null) "Edit Guard" else "Add Drain Guard",
-                    color = PgColors.SeekerMint,
+                    text = if (existingRule != null) "Edit Guard" else "Add Guard",
+                    color = PgColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
             }
-            Button(
+            val isUrgent = audit.riskGrade == RiskGrade.CRITICAL || audit.riskGrade == RiskGrade.ALERT_ACTIVE
+            PgSolidButton(
                 onClick = { onOpenExit(audit) },
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PgColors.CriticalRed, contentColor = PgColors.TextPrimary),
+                modifier = Modifier.weight(1f).height(44.dp),
+                containerColor = if (isUrgent) PgColors.CriticalRed else PgColors.TextPrimary,
+                contentColor = if (isUrgent) PgColors.TextPrimary else PgColors.BgCanvas,
+                contentPadding = PaddingValues(horizontal = 10.dp),
             ) {
-                Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Swap via MWA", fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("Swap via MWA", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
@@ -346,12 +353,31 @@ fun TokenDetailScreen(
 
 @Composable
 fun AuditDimensionsGrid(audit: TokenAudit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DimensionTile(
-                title = "POOL DEPTH",
+    val top10Pct = audit.holders.top10Pct
+    val holdersAvailable = audit.holders.available && top10Pct != null
+    val authAvailable = audit.authorities.available
+    val authGrade = when {
+        !authAvailable -> RiskGrade.UNKNOWN
+        audit.authorities.isMintRevoked && audit.authorities.isFreezeRevoked -> RiskGrade.SAFE
+        audit.authorities.isFreezeRevoked -> RiskGrade.WATCH
+        else -> RiskGrade.CRITICAL
+    }
+    val sellRatio = audit.flow.sellVolumeRatio
+    val flowAvailable = audit.flow.available && sellRatio != null
+    val sellPct = (sellRatio ?: 0.0) * 100.0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PgColors.Surface)
+            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            DimensionCell(
+                title = "Pool depth",
                 value = Formatters.formatCompactUsd(audit.liquidityUsd),
-                sub = "24h Vol ${Formatters.formatCompactUsd(audit.volume24hUsd)}",
+                sub = "24h vol ${Formatters.formatCompactUsd(audit.volume24hUsd)}",
                 grade = when {
                     audit.liquidityUsd >= 150_000 -> RiskGrade.SAFE
                     audit.liquidityUsd >= 25_000 -> RiskGrade.WATCH
@@ -359,15 +385,19 @@ fun AuditDimensionsGrid(audit: TokenAudit) {
                 },
                 modifier = Modifier.weight(1f),
             )
-            val top10Pct = audit.holders.top10Pct
-            val holdersAvailable = audit.holders.available && top10Pct != null
-            DimensionTile(
-                title = "TOP-10 HOLDERS",
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(PgColors.Divider),
+            )
+            DimensionCell(
+                title = "Top-10 holders",
                 value = if (holdersAvailable) String.format(Locale.US, "%.1f%%", top10Pct) else "Unavailable",
                 sub = if (holdersAvailable) {
-                    "Top 1: ${audit.holders.top1Pct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--"}"
+                    "Top 1 · ${audit.holders.top1Pct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--"}"
                 } else {
-                    "Holder distribution unverified"
+                    "Distribution unverified"
                 },
                 grade = when {
                     !holdersAvailable -> RiskGrade.UNKNOWN
@@ -378,39 +408,36 @@ fun AuditDimensionsGrid(audit: TokenAudit) {
                 modifier = Modifier.weight(1f),
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val authAvailable = audit.authorities.available
-            val authGrade = when {
-                !authAvailable -> RiskGrade.UNKNOWN
-                audit.authorities.isMintRevoked && audit.authorities.isFreezeRevoked -> RiskGrade.SAFE
-                audit.authorities.isFreezeRevoked -> RiskGrade.WATCH
-                else -> RiskGrade.CRITICAL
-            }
-            DimensionTile(
-                title = "SOLANA RPC AUTH",
+        HorizontalDivider(color = PgColors.Divider, thickness = 1.dp)
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            DimensionCell(
+                title = "RPC authorities",
                 value = when {
                     !authAvailable -> "Unverified"
-                    audit.authorities.isFreezeRevoked -> "Freeze Off"
+                    audit.authorities.isFreezeRevoked -> "Freeze off"
                     else -> "Freeze ON"
                 },
                 sub = if (authAvailable) {
-                    (if (audit.authorities.isMintRevoked) "Mint Revoked" else "Mint Active") + " · ${audit.authorities.tokenProgram}"
+                    (if (audit.authorities.isMintRevoked) "Mint revoked" else "Mint active") + " · ${audit.authorities.tokenProgram}"
                 } else {
-                    "Solana RPC authority check unavailable"
+                    "Authority check unavailable"
                 },
                 grade = authGrade,
                 modifier = Modifier.weight(1f),
             )
-            val sellRatio = audit.flow.sellVolumeRatio
-            val flowAvailable = audit.flow.available && sellRatio != null
-            val sellPct = (sellRatio ?: 0.0) * 100.0
-            DimensionTile(
-                title = "SELL PRESSURE",
-                value = if (flowAvailable) String.format(Locale.US, "%.0f%% Sells", sellPct) else "Unavailable",
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(PgColors.Divider),
+            )
+            DimensionCell(
+                title = "Sell pressure",
+                value = if (flowAvailable) String.format(Locale.US, "%.0f%% sells", sellPct) else "Unavailable",
                 sub = if (flowAvailable) {
                     "${audit.flow.recentBuys}B / ${audit.flow.recentSells}S · Max ${Formatters.formatCompactUsd(audit.flow.largestSellUsd)}"
                 } else {
-                    "Recent pool trade flow unverified"
+                    "Recent trade flow unverified"
                 },
                 grade = when {
                     !flowAvailable -> RiskGrade.UNKNOWN
@@ -425,33 +452,49 @@ fun AuditDimensionsGrid(audit: TokenAudit) {
 }
 
 @Composable
-private fun DimensionTile(
+private fun DimensionCell(
     title: String,
     value: String,
     sub: String,
     grade: RiskGrade,
     modifier: Modifier = Modifier,
 ) {
-    val accent = PgColors.forGrade(grade)
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(PgColors.Surface)
-            .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
-            .padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier.padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = MonoCodeStyle.copy(fontSize = 9.sp, color = PgColors.TextMuted))
-            StatusTag(label = grade.name, color = accent)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = PgColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            when (grade) {
+                RiskGrade.SAFE -> Text(
+                    text = "Safe",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, color = PgColors.TextSecondary),
+                )
+                RiskGrade.UNKNOWN -> Text(
+                    text = "N/A",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                )
+                else -> StatusTag(
+                    label = if (grade == RiskGrade.CRITICAL) "CRITICAL" else grade.name,
+                    color = PgColors.forGrade(grade),
+                )
+            }
         }
         Text(
             text = value,
-            style = TabularNumberStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary),
+            style = TabularNumberStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PgColors.TextPrimary),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -469,21 +512,22 @@ fun AuditFindingsPanel(findings: List<AuditFinding>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(PgColors.Surface)
-            .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
+            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
     ) {
         Text(
-            text = "RISK CHECKLIST",
-            modifier = Modifier.padding(12.dp),
-            style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+            text = "Risk Checklist",
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextSecondary),
         )
         HorizontalDivider(color = PgColors.Divider)
         findings.forEachIndexed { idx, f ->
-            val accent = PgColors.forGrade(f.severity)
+            val isAnomaly = f.severity == RiskGrade.WATCH || f.severity == RiskGrade.DEGRADED ||
+                f.severity == RiskGrade.CRITICAL || f.severity == RiskGrade.ALERT_ACTIVE
             Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -492,12 +536,20 @@ fun AuditFindingsPanel(findings: List<AuditFinding>) {
                 ) {
                     Text(
                         text = f.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                         color = PgColors.TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    StatusTag(label = f.value.ifBlank { f.severity.name }, color = accent)
+                    val metricLabel = f.value.ifBlank { f.severity.name }
+                    if (isAnomaly) {
+                        StatusTag(label = metricLabel, color = PgColors.forGrade(f.severity))
+                    } else {
+                        Text(
+                            text = metricLabel,
+                            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextSecondary),
+                        )
+                    }
                 }
                 Text(
                     text = f.detail,
@@ -515,11 +567,11 @@ fun AuditFindingsPanel(findings: List<AuditFinding>) {
 @Composable
 private fun DeltaPill(label: String, pct: Double) {
     val c = if (pct >= 0) PgColors.SafeGreen else PgColors.CriticalRed
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelMedium.copy(color = PgColors.TextMuted))
         Text(
             text = Formatters.formatPct(pct),
-            style = TabularNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c),
+            style = TabularNumberStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c),
         )
     }
 }

@@ -57,4 +57,13 @@ class SolanaTxAndFormatTest {
         }
         assertEquals(true, threw)
     }
+
+    @Test
+    fun formatsDexSlugsCleanly() {
+        assertEquals("Orca", Formatters.formatDexName("orca"))
+        assertEquals("Meteora", Formatters.formatDexName("meteora"))
+        assertEquals("PumpSwap", Formatters.formatDexName("pumpswap"))
+        assertEquals("Raydium CLMM", Formatters.formatDexName("raydium_clmm"))
+        assertEquals("Solana DEX", Formatters.formatDexName(""))
+    }
 }

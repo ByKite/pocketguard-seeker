@@ -116,10 +116,18 @@ private fun WidgetContent(
         summary.dataStatus == "DEGRADED" -> RiskGrade.DEGRADED
         else -> summary.shieldStatus
     }
-    val statusColor = PgColors.forGrade(shieldStatus)
+    val statusDotColor = when (shieldStatus) {
+        RiskGrade.SAFE -> PgColors.SeekerMint
+        else -> PgColors.forGrade(shieldStatus)
+    }
+    val statusLabelColor = when (shieldStatus) {
+        RiskGrade.SAFE -> PgColors.TextSecondary
+        else -> PgColors.forGrade(shieldStatus)
+    }
     val statusLabel = when (shieldStatus) {
         RiskGrade.ALERT_ACTIVE -> "ALERT (${summary.activeAlertCount})"
         RiskGrade.UNKNOWN -> "OFFLINE"
+        RiskGrade.SAFE -> "ACTIVE"
         else -> shieldStatus.name
     }
 
@@ -149,7 +157,7 @@ private fun WidgetContent(
             .background(ImageProvider(R.drawable.widget_bg_dark))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        // Header Row
+        // Header Row (90/9/1: neutral chrome, semantic color only on active alert / tiny dot)
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -160,26 +168,26 @@ private fun WidgetContent(
             ) {
                 Text(
                     text = "● ",
-                    style = TextStyle(color = ColorProvider(statusColor), fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = ColorProvider(statusDotColor), fontSize = 9.sp, fontWeight = FontWeight.Bold),
                 )
                 Text(
                     text = "PocketGuard",
-                    style = TextStyle(color = ColorProvider(Color(0xFFF1F5F9)), fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = ColorProvider(PgColors.TextPrimary), fontSize = 13.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1,
                 )
                 Spacer(modifier = GlanceModifier.width(6.dp))
                 Text(
                     text = statusLabel,
-                    style = TextStyle(color = ColorProvider(statusColor), fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = ColorProvider(statusLabelColor), fontSize = 10.sp, fontWeight = FontWeight.Medium),
                     maxLines = 1,
                 )
             }
             Text(
-                text = "↻ SYNC",
+                text = "↻ Sync",
                 modifier = GlanceModifier
                     .clickable(actionRunCallback<RefreshWidgetAction>())
                     .padding(horizontal = 6.dp, vertical = 2.dp),
-                style = TextStyle(color = ColorProvider(Color(0xFF14F195)), fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                style = TextStyle(color = ColorProvider(PgColors.TextSecondary), fontSize = 10.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1,
             )
         }
@@ -191,19 +199,19 @@ private fun WidgetContent(
                     .fillMaxWidth()
                     .background(ImageProvider(R.drawable.widget_alert_dark))
                     .clickable(actionStartActivity(openAlertsIntent))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "⚡ ${summary.latestAlertTitle}",
+                    text = summary.latestAlertTitle.orEmpty(),
                     modifier = GlanceModifier.defaultWeight(),
                     style = TextStyle(color = ColorProvider(Color(0xFFFCA5A5)), fontSize = 10.sp, fontWeight = FontWeight.Medium),
                     maxLines = 1,
                 )
-                Spacer(modifier = GlanceModifier.width(4.dp))
+                Spacer(modifier = GlanceModifier.width(6.dp))
                 Text(
                     text = "EXIT →",
-                    style = TextStyle(color = ColorProvider(Color(0xFFEF4444)), fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = ColorProvider(PgColors.CriticalRed), fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1,
                 )
             }
@@ -211,7 +219,7 @@ private fun WidgetContent(
 
         Spacer(modifier = GlanceModifier.height(7.dp))
 
-        // 2x2 Token Grid filling available vertical space cleanly
+        // 2x2 Token Grid
         Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
             if (topRow.isNotEmpty()) {
                 WidgetTokenRow(
@@ -244,13 +252,13 @@ private fun WidgetContent(
                 modifier = GlanceModifier
                     .defaultWeight()
                     .clickable(actionStartActivity(openCgIntent)),
-                style = TextStyle(color = ColorProvider(Color(0xFF8B98AB)), fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                style = TextStyle(color = ColorProvider(PgColors.TextSecondary), fontSize = 9.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1,
             )
             if (summary.updatedAt.isNotBlank()) {
                 Text(
                     text = Formatters.formatShortTime(summary.updatedAt),
-                    style = TextStyle(color = ColorProvider(Color(0xFF5C697C)), fontSize = 9.sp),
+                    style = TextStyle(color = ColorProvider(PgColors.TextMuted), fontSize = 9.sp),
                     maxLines = 1,
                 )
             }
@@ -290,7 +298,10 @@ private fun WidgetTokenTile(
     dataStatus: String,
     modifier: GlanceModifier = GlanceModifier,
 ) {
-    val gradeColor = PgColors.forGrade(token.riskGrade)
+    // 90/9/1: Healthy scores recede to neutral gray; only WATCH / CRITICAL anomalies highlight in color
+    val isAnomaly = token.riskGrade == RiskGrade.WATCH || token.riskGrade == RiskGrade.DEGRADED ||
+        token.riskGrade == RiskGrade.CRITICAL || token.riskGrade == RiskGrade.ALERT_ACTIVE
+    val scoreColor = PgColors.quietForGrade(token.riskGrade)
     val hasPrice = dataStatus != "UNAVAILABLE" && token.priceUsd > 0.0
     val changeColor = when {
         !hasPrice -> PgColors.TextSecondary
@@ -326,14 +337,16 @@ private fun WidgetTokenTile(
                     modifier = GlanceModifier.defaultWeight(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isAnomaly) {
+                        Text(
+                            text = "● ",
+                            style = TextStyle(color = ColorProvider(scoreColor), fontSize = 8.sp),
+                        )
+                    }
                     Text(
-                        text = "● ",
-                        style = TextStyle(color = ColorProvider(gradeColor), fontSize = 8.sp),
-                    )
-                    Text(
-                        text = token.symbol,
+                        text = if (token.isSeekerNative) "\$${token.symbol}" else token.symbol,
                         style = TextStyle(
-                            color = ColorProvider(if (token.isSeekerNative) Color(0xFF14F195) else Color(0xFFF1F5F9)),
+                            color = ColorProvider(PgColors.TextPrimary),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                         ),
@@ -343,9 +356,9 @@ private fun WidgetTokenTile(
                 Text(
                     text = scoreText,
                     style = TextStyle(
-                        color = ColorProvider(gradeColor),
+                        color = ColorProvider(scoreColor),
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = if (isAnomaly) FontWeight.Bold else FontWeight.Medium,
                     ),
                     maxLines = 1,
                 )
@@ -359,7 +372,7 @@ private fun WidgetTokenTile(
                     text = if (hasPrice) Formatters.formatPrice(token.priceUsd) else "--",
                     modifier = GlanceModifier.defaultWeight(),
                     style = TextStyle(
-                        color = ColorProvider(Color(0xFFF1F5F9)),
+                        color = ColorProvider(PgColors.TextPrimary),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     ),
@@ -370,7 +383,7 @@ private fun WidgetTokenTile(
                     text = if (hasPrice) Formatters.formatPct(token.change24hPct) else "--",
                     style = TextStyle(
                         color = ColorProvider(changeColor),
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                     maxLines = 1,
@@ -381,9 +394,9 @@ private fun WidgetTokenTile(
                 Text(
                     text = "Liq ${Formatters.formatCompactUsd(token.liquidityUsd)}",
                     style = TextStyle(
-                        color = ColorProvider(Color(0xFF8B98AB)),
+                        color = ColorProvider(PgColors.TextSecondary),
                         fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                     ),
                     maxLines = 1,
                 )

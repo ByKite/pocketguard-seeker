@@ -15,8 +15,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -39,7 +40,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,8 +67,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(0xFF080B0F.toInt()),
-            navigationBarStyle = SystemBarStyle.dark(0xFF080B0F.toInt()),
+            statusBarStyle = SystemBarStyle.dark(0xFF090B0E.toInt()),
+            navigationBarStyle = SystemBarStyle.dark(0xFF090B0E.toInt()),
         )
         viewModel.handleIncomingIntent(intent)
 
@@ -92,6 +95,7 @@ private fun PocketGuardRoot(
     viewModel: MainViewModel,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val alerts by viewModel.alerts.collectAsStateWithLifecycle()
     val serviceRunning by viewModel.serviceRunning.collectAsStateWithLifecycle()
@@ -135,57 +139,68 @@ private fun PocketGuardRoot(
         containerColor = PgColors.BgCanvas,
         bottomBar = {
             if (uiState.tokenDetail == null) {
-                NavigationBar(
-                    containerColor = PgColors.Surface,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.border(1.dp, PgColors.Border),
-                ) {
-                    val itemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = PgColors.SeekerMint,
-                        selectedTextColor = PgColors.SeekerMint,
-                        unselectedIconColor = PgColors.TextMuted,
-                        unselectedTextColor = PgColors.TextMuted,
-                        indicatorColor = PgColors.SeekerMintBg,
-                    )
+                Column {
+                    HorizontalDivider(color = PgColors.Border, thickness = 1.dp)
+                    NavigationBar(
+                        containerColor = PgColors.BgCanvas,
+                        tonalElevation = 0.dp,
+                    ) {
+                        val itemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = PgColors.TextPrimary,
+                            selectedTextColor = PgColors.TextPrimary,
+                            unselectedIconColor = PgColors.TextMuted,
+                            unselectedTextColor = PgColors.TextMuted,
+                            indicatorColor = PgColors.SurfaceElevated,
+                        )
 
-                    NavigationBarItem(
-                        selected = uiState.activeTab == MainTab.SHIELD,
-                        onClick = { viewModel.selectTab(MainTab.SHIELD) },
-                        icon = { Icon(Icons.Outlined.Shield, contentDescription = "Shield", modifier = Modifier.size(22.dp)) },
-                        label = { Text("Shield", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        colors = itemColors,
-                    )
+                        NavigationBarItem(
+                            selected = uiState.activeTab == MainTab.SHIELD,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectTab(MainTab.SHIELD)
+                            },
+                            icon = { Icon(Icons.Outlined.Shield, contentDescription = "Shield", modifier = Modifier.size(21.dp)) },
+                            label = { Text("Shield", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
+                            colors = itemColors,
+                        )
 
-                    NavigationBarItem(
-                        selected = uiState.activeTab == MainTab.SCAN,
-                        onClick = { viewModel.selectTab(MainTab.SCAN) },
-                        icon = { Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan", modifier = Modifier.size(22.dp)) },
-                        label = { Text("Scan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        colors = itemColors,
-                    )
+                        NavigationBarItem(
+                            selected = uiState.activeTab == MainTab.SCAN,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectTab(MainTab.SCAN)
+                            },
+                            icon = { Icon(Icons.Outlined.QrCodeScanner, contentDescription = "Scan", modifier = Modifier.size(21.dp)) },
+                            label = { Text("Scan", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
+                            colors = itemColors,
+                        )
 
-                    NavigationBarItem(
-                        selected = uiState.activeTab == MainTab.ALERTS,
-                        onClick = { viewModel.selectTab(MainTab.ALERTS) },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (alerts.isNotEmpty()) {
-                                        Badge(
-                                            containerColor = PgColors.CriticalRed,
-                                            contentColor = PgColors.TextPrimary,
-                                        ) {
-                                            Text(alerts.size.coerceAtMost(99).toString(), fontSize = 9.sp)
+                        NavigationBarItem(
+                            selected = uiState.activeTab == MainTab.ALERTS,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectTab(MainTab.ALERTS)
+                            },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (alerts.isNotEmpty()) {
+                                            Badge(
+                                                containerColor = PgColors.CriticalRed,
+                                                contentColor = PgColors.TextPrimary,
+                                            ) {
+                                                Text(alerts.size.coerceAtMost(99).toString(), fontSize = 9.sp)
+                                            }
                                         }
                                     }
+                                ) {
+                                    Icon(Icons.Outlined.NotificationsActive, contentDescription = "Alerts", modifier = Modifier.size(21.dp))
                                 }
-                            ) {
-                                Icon(Icons.Outlined.NotificationsActive, contentDescription = "Alerts", modifier = Modifier.size(22.dp))
-                            }
-                        },
-                        label = { Text("Alerts", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        colors = itemColors,
-                    )
+                            },
+                            label = { Text("Alerts", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
+                            colors = itemColors,
+                        )
+                    }
                 }
             }
         },

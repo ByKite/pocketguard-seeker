@@ -89,9 +89,9 @@ fun ZxingCameraPreview(
         modifier = modifier
             .fillMaxWidth()
             .height(210.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(PgColors.BgCanvas)
-            .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
+            .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),

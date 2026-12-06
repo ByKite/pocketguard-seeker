@@ -398,6 +398,28 @@ object Formatters {
         else -> String.format(Locale.US, "%.0fmo", hours / (24.0 * 30.0))
     }
 
+    fun formatDexName(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return "Solana DEX"
+        return when (cleaned.lowercase(Locale.US)) {
+            "orca" -> "Orca"
+            "meteora" -> "Meteora"
+            "pumpswap", "pump_swap", "pump-swap" -> "PumpSwap"
+            "raydium" -> "Raydium"
+            "raydium-clmm", "raydium_clmm" -> "Raydium CLMM"
+            "whirlpool", "orca-whirlpool" -> "Whirlpool"
+            "phoenix" -> "Phoenix"
+            "lifinity" -> "Lifinity"
+            "jupiter" -> "Jupiter"
+            else -> cleaned.replace('_', ' ').replace('-', ' ')
+                .split(' ')
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { part ->
+                    part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString() }
+                }
+        }
+    }
+
     fun formatShortTime(iso: String): String {
         val tIdx = iso.indexOf('T')
         if (tIdx < 0 || iso.length < tIdx + 9) return iso.take(16)

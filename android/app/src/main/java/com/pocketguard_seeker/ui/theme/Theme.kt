@@ -5,9 +5,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
 private val PocketGuardColorScheme = darkColorScheme(
-    primary = PgColors.SeekerMint,
+    primary = PgColors.TextPrimary,
     onPrimary = PgColors.BgCanvas,
-    secondary = PgColors.SafeGreen,
+    secondary = PgColors.SeekerMint,
     onSecondary = PgColors.BgCanvas,
     tertiary = PgColors.WatchAmber,
     background = PgColors.BgCanvas,
@@ -17,6 +17,7 @@ private val PocketGuardColorScheme = darkColorScheme(
     surfaceVariant = PgColors.SurfaceElevated,
     onSurfaceVariant = PgColors.TextSecondary,
     outline = PgColors.Border,
+    outlineVariant = PgColors.Divider,
     error = PgColors.CriticalRed,
     onError = PgColors.TextPrimary,
 )

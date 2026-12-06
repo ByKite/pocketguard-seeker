@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +31,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -76,6 +72,8 @@ import com.pocketguard_seeker.ui.theme.TabularNumberStyle
 import com.pocketguard_seeker.wallet.SolanaTxUtils
 import java.util.Locale
 
+private val SheetCornerShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+
 private fun copyToClipboard(context: Context, label: String, value: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -92,27 +90,28 @@ fun LiveProofSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = SheetCornerShape,
         containerColor = PgColors.Surface,
         contentColor = PgColors.TextPrimary,
-        dragHandle = null,
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(16.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Live Data Provenance", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Server-side proxy verification · Zero API keys in APK",
+                        "Server-side proxy logs · Zero API keys in APK",
                         style = MaterialTheme.typography.bodySmall,
                         color = PgColors.TextSecondary,
                     )
@@ -124,7 +123,7 @@ fun LiveProofSheet(
 
             if (proofs.isEmpty()) {
                 Text(
-                    "No telemetry proof entries yet. Pull to refresh or open a token audit.",
+                    "No telemetry proof entries yet. Refresh the watchlist or open a token audit.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = PgColors.TextSecondary,
                 )
@@ -132,15 +131,16 @@ fun LiveProofSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PgColors.BgCanvas)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp)),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.SurfaceSubtle)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
                 ) {
                     proofs.forEachIndexed { idx, proof ->
+                        val isOk = proof.status in 200..299
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 13.dp, vertical = 11.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
@@ -150,21 +150,24 @@ fun LiveProofSheet(
                             ) {
                                 Text(
                                     text = proof.provider,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (proof.provider.contains("CoinGecko", ignoreCase = true)) {
-                                        PgColors.SafeGreen
-                                    } else {
-                                        PgColors.SeekerMint
-                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = PgColors.TextPrimary,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    StatusTag(
-                                        label = "HTTP ${proof.status}",
-                                        color = if (proof.status in 200..299) PgColors.SafeGreen else PgColors.CriticalRed,
-                                    )
-                                    StatusTag(
-                                        label = if (proof.cached) "CACHED" else "${proof.latencyMs}ms",
-                                        color = if (proof.cached) PgColors.TextSecondary else PgColors.SeekerMint,
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (isOk) {
+                                        Text(
+                                            text = "HTTP ${proof.status}",
+                                            style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextSecondary),
+                                        )
+                                    } else {
+                                        StatusTag(label = "HTTP ${proof.status}", color = PgColors.CriticalRed)
+                                    }
+                                    Text(
+                                        text = if (proof.cached) "Cached" else "${proof.latencyMs}ms",
+                                        style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextMuted),
                                     )
                                 }
                             }
@@ -210,15 +213,16 @@ fun WalletProfileSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = SheetCornerShape,
         containerColor = PgColors.Surface,
         contentColor = PgColors.TextPrimary,
-        dragHandle = null,
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(16.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -227,7 +231,7 @@ fun WalletProfileSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Seeker Wallet & SGT Shield", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "Solana Mainnet · Mobile Wallet Adapter",
@@ -240,51 +244,50 @@ fun WalletProfileSheet(
                 }
             }
 
-            // Address Row
+            // Connected Pubkey Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PgColors.BgCanvas)
-                    .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
-                    .clickable { copyToClipboard(context, "Wallet address", walletAddress) }
-                    .padding(12.dp),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PgColors.SurfaceSubtle)
+                    .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                    .pgClickable(targetScale = 0.99f) { copyToClipboard(context, "Wallet address", walletAddress) }
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("CONNECTED PUBKEY", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                    Text("Connected pubkey", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = walletAddress,
-                        style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.TextPrimary),
+                        style = MonoCodeStyle.copy(fontSize = 11.5.sp, color = PgColors.TextPrimary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(15.dp))
             }
 
-            // SGT & MWA Ownership Verification Block
+            // SGT & MWA Ownership Verification Block (neutral hairline border)
             val verifiedTier = profile?.takeUnless { it.isRpcVerificationUnavailable }?.tier
             val isSgt = verifiedTier != null && verifiedTier != "UNVERIFIED" && profile.isSeekerGenesisHolder == true
             val isOwned = profile?.ownershipVerified == true
             val isPriorityActive = isOwned && profile.priorityPollingSec <= 10
-            val tierColor = when {
-                isPriorityActive -> PgColors.SeekerMint
-                verifiedTier == "SEEKER_GENESIS_PRIORITY" -> PgColors.SeekerMint
-                verifiedTier == "SKR_HOLDER_PRIORITY" -> PgColors.SafeGreen
-                isOwned -> PgColors.SafeGreen
+            val statusColor = when {
+                isPriorityActive || isOwned -> PgColors.SeekerMintText
                 else -> PgColors.WatchAmber
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PgColors.BgCanvas)
-                    .border(1.dp, tierColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .pgAnimateContentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PgColors.SurfaceSubtle)
+                    .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -293,72 +296,72 @@ fun WalletProfileSheet(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = tierColor,
-                            modifier = Modifier.size(18.dp),
+                            tint = statusColor,
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (isPriorityActive) "10S PRIORITY SHIELD" else "SGT & MWA OWNERSHIP",
-                            style = MaterialTheme.typography.titleSmall.copy(color = tierColor, fontWeight = FontWeight.Bold),
+                            text = if (isPriorityActive) "10s Priority Shield" else "SGT & MWA Ownership",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PgColors.TextPrimary,
                         )
                     }
                     StatusTag(
                         label = when {
                             isPriorityActive -> "MWA VERIFIED · 10S"
                             isOwned -> "MWA VERIFIED · 30S"
-                            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> "SGT · SIGN TO UNLOCK"
-                            verifiedTier == "SKR_HOLDER_PRIORITY" -> "SKR · SIGN TO UNLOCK"
+                            verifiedTier == "SEEKER_GENESIS_PRIORITY" -> "SGT · SIGN"
+                            verifiedTier == "SKR_HOLDER_PRIORITY" -> "SKR · SIGN"
                             verifiedTier == null || verifiedTier == "UNVERIFIED" -> "UNVERIFIED"
                             else -> "READ-ONLY"
                         },
-                        color = tierColor,
+                        color = statusColor,
                     )
                 }
                 Text(
                     text = when {
                         profile == null -> if (isLoading) "Checking SGT on Solana Mainnet…" else "SGT verification unavailable"
-                        profile.isRpcVerificationUnavailable -> "RPC Degraded · On-chain SGT status unavailable"
+                        profile.isRpcVerificationUnavailable -> "RPC degraded · On-chain SGT status unavailable"
                         isPriorityActive -> "Ed25519 wallet ownership verified via MWA for this device. Priority 10s liquidity polling is active."
                         isOwned -> "Ed25519 wallet ownership verified via MWA. 0 Token-2022 SGT NFTs and 0 \$SKR found — standard 30s polling active."
-                        isSgt -> "Seeker Genesis Token (Token-2022 Group) detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling on this device."
-                        verifiedTier == "SKR_HOLDER_PRIORITY" -> "\$SKR balance detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling on this device."
-                        else -> "Read-only RPC check: 0 SGT NFTs found in Group ${SolanaTxUtils.truncateAddress(profile.sgtGroupAddress, 6, 4)}. Verify wallet ownership via MWA to bind this device."
+                        isSgt -> "Seeker Genesis Token (Token-2022 Group) detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling."
+                        verifiedTier == "SKR_HOLDER_PRIORITY" -> "\$SKR balance detected on-chain. Sign an off-chain Ed25519 challenge via MWA to unlock 10s priority polling."
+                        else -> "Read-only RPC check: 0 SGT NFTs in Group ${SolanaTxUtils.truncateAddress(profile.sgtGroupAddress, 6, 4)}. Verify wallet ownership via MWA to bind this device."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = PgColors.TextSecondary,
                 )
                 Text(
-                    text = "SGT Group: ${profile?.sgtGroupAddress ?: PocketGuardConstants.SGT_GROUP_ADDRESS}",
+                    text = "SGT Group · ${profile?.sgtGroupAddress ?: PocketGuardConstants.SGT_GROUP_ADDRESS}",
                     style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
 
                 if (!isOwned) {
-                    Button(
+                    PgSolidButton(
                         onClick = onVerifyOwnership,
                         enabled = !isVerifyingOwnership,
                         modifier = Modifier.fillMaxWidth().height(42.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PgColors.SeekerMint,
-                            contentColor = PgColors.BgCanvas,
-                        ),
+                        containerColor = PgColors.TextPrimary,
+                        contentColor = PgColors.BgCanvas,
                     ) {
                         if (isVerifyingOwnership) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                                 color = PgColors.BgCanvas,
                                 strokeWidth = 2.dp,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Signing MWA Challenge…", fontWeight = FontWeight.Bold)
+                            Text("Signing MWA Challenge…", fontWeight = FontWeight.SemiBold)
                         } else {
-                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Verify Ownership via MWA", fontWeight = FontWeight.Bold)
+                            Text("Verify Ownership via MWA", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -366,22 +369,22 @@ fun WalletProfileSheet(
 
             // Balances Row
             if (isLoading && profile == null) {
-                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PgColors.SeekerMint, strokeWidth = 2.dp)
+                Box(modifier = Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PgColors.TextSecondary, strokeWidth = 2.dp)
                 }
             } else if (profile != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PgColors.BgCanvas)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
-                        .padding(12.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.SurfaceSubtle)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     MetricCol("SOL", profile.solBalance?.let { String.format(Locale.US, "%.4f", it) } ?: "--")
                     MetricCol("USDC", profile.usdcBalance?.let { String.format(Locale.US, "$%.2f", it) } ?: "--")
-                    MetricCol("SKR", profile.skrBalance?.let { String.format(Locale.US, "%.1f", it) } ?: "--", PgColors.SeekerMint)
+                    MetricCol("SKR", profile.skrBalance?.let { String.format(Locale.US, "%.1f", it) } ?: "--")
                 }
             }
 
@@ -389,24 +392,23 @@ fun WalletProfileSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
+                PgOutlineButton(
                     onClick = onRefresh,
-                    modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, PgColors.Border),
-                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    borderColor = PgColors.Border,
                 ) {
-                    Text("Re-Verify RPC", color = PgColors.TextPrimary)
+                    Text("Re-Verify RPC", color = PgColors.TextPrimary, fontWeight = FontWeight.Medium)
                 }
-                OutlinedButton(
+                PgOutlineButton(
                     onClick = {
                         onDisconnect()
                         onDismiss()
                     },
-                    modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    borderColor = PgColors.Border,
+                    containerColor = PgColors.SurfaceSubtle,
                 ) {
-                    Text("Disconnect", color = PgColors.CriticalRed)
+                    Text("Disconnect", color = PgColors.CriticalRed, fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -417,9 +419,8 @@ fun WalletProfileSheet(
 
 @Composable
 private fun MetricCol(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = PgColors.TextPrimary) {
-    Column {
-        Text(label, style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
-        Spacer(modifier = Modifier.height(2.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
         Text(
             value,
             style = TabularNumberStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = valueColor),
@@ -449,27 +450,28 @@ fun ThresholdConfigSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = SheetCornerShape,
         containerColor = PgColors.Surface,
         contentColor = PgColors.TextPrimary,
-        dragHandle = null,
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(16.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    Text("Configure $symbol Drain Guard", style = MaterialTheme.typography.titleLarge)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Configure $symbol Guard", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Current pool depth: ${Formatters.formatCompactUsd(currentLiquidityUsd)}",
+                        "Live pool depth · ${Formatters.formatCompactUsd(currentLiquidityUsd)}",
                         style = TabularNumberStyle.copy(fontSize = 12.sp, color = PgColors.TextSecondary),
                     )
                 }
@@ -479,10 +481,10 @@ fun ThresholdConfigSheet(
             }
 
             val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = PgColors.SeekerMint,
+                focusedBorderColor = PgColors.BorderStrong,
                 unfocusedBorderColor = PgColors.Border,
-                focusedContainerColor = PgColors.BgCanvas,
-                unfocusedContainerColor = PgColors.BgCanvas,
+                focusedContainerColor = PgColors.SurfaceSubtle,
+                unfocusedContainerColor = PgColors.SurfaceSubtle,
                 focusedTextColor = PgColors.TextPrimary,
                 unfocusedTextColor = PgColors.TextPrimary,
             )
@@ -493,6 +495,7 @@ fun ThresholdConfigSheet(
                 label = { Text("Min Pool Liquidity Floor (USD)", color = PgColors.TextSecondary) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                shape = RoundedCornerShape(8.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 colors = fieldColors,
             )
@@ -507,15 +510,17 @@ fun ThresholdConfigSheet(
                     label = { Text("Max 5m Drop (%)", color = PgColors.TextSecondary) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = fieldColors,
                 )
                 OutlinedTextField(
                     value = maxWhaleText,
                     onValueChange = { maxWhaleText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Whale Sell Alert ($)", color = PgColors.TextSecondary) },
+                    label = { Text("Whale Sell ($)", color = PgColors.TextSecondary) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = fieldColors,
                 )
@@ -527,6 +532,7 @@ fun ThresholdConfigSheet(
                 label = { Text("Emergency Exit Amount (atomic units)", color = PgColors.TextSecondary) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                shape = RoundedCornerShape(8.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = fieldColors,
             )
@@ -536,16 +542,17 @@ fun ThresholdConfigSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (existingRule != null && onDelete != null) {
-                    OutlinedButton(
+                    PgOutlineButton(
                         onClick = onDelete,
                         enabled = !isSaving,
-                        border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(44.dp),
+                        borderColor = PgColors.Border,
+                        containerColor = PgColors.SurfaceSubtle,
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = PgColors.CriticalRed, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = PgColors.CriticalRed, modifier = Modifier.size(18.dp))
                     }
                 }
-                Button(
+                PgSolidButton(
                     onClick = {
                         onSave(
                             minLiqText.toDoubleOrNull() ?: defaultLiq,
@@ -555,16 +562,16 @@ fun ThresholdConfigSheet(
                         )
                     },
                     enabled = !isSaving,
-                    modifier = Modifier.weight(1f).height(46.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SeekerMint, contentColor = PgColors.BgCanvas),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    containerColor = PgColors.TextPrimary,
+                    contentColor = PgColors.BgCanvas,
                 ) {
                     if (isSaving) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Activate Drain Guard", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Activate Drain Guard", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -603,17 +610,19 @@ fun EmergencyExitSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = SheetCornerShape,
         containerColor = PgColors.Surface,
         contentColor = PgColors.TextPrimary,
-        dragHandle = null,
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .pgAnimateContentSize()
                 .navigationBarsPadding()
-                .padding(16.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -622,9 +631,10 @@ fun EmergencyExitSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = PgColors.CriticalRed, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = PgColors.CriticalRed, modifier = Modifier.size(20.dp))
                     Column {
                         Text("Emergency Exit to USDC", style = MaterialTheme.typography.titleLarge)
                         Text(
@@ -640,43 +650,42 @@ fun EmergencyExitSheet(
 
             if (!state.request.alertTitle.isNullOrBlank()) {
                 Surface(
-                    color = PgColors.CriticalBg,
+                    color = PgColors.CriticalSurface,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = state.request.alertTitle,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = PgColors.CriticalRed,
-                            fontWeight = FontWeight.SemiBold,
+                            color = PgColors.TextPrimary,
+                            fontWeight = FontWeight.Medium,
                         ),
                     )
                 }
             }
 
-            // Receipt View if signed!
+            // Verified MWA Exit Receipt (flat card, no nested bordered box inside a bright green card)
             val receipt = state.receipt
             if (receipt != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PgColors.SafeBg)
-                        .border(1.dp, PgColors.SafeGreen.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PgColors.SurfaceSubtle)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp)),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = PgColors.SafeGreen, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = PgColors.SeekerMintText, modifier = Modifier.size(20.dp))
                         Column {
                             Text(
                                 "Verified MWA Exit Receipt",
-                                style = MaterialTheme.typography.titleMedium.copy(color = PgColors.SafeGreen),
+                                style = MaterialTheme.typography.titleMedium.copy(color = PgColors.TextPrimary),
                             )
                             Text(
                                 text = if (receipt.broadcastToMainnet) {
@@ -690,42 +699,59 @@ fun EmergencyExitSheet(
                         }
                     }
 
-                    HorizontalDivider(color = PgColors.SafeGreen.copy(alpha = 0.2f))
+                    HorizontalDivider(color = PgColors.Divider)
 
-                    if (receipt.executionMode == "SOLANA_MEMO_PREVIEW_ONLY" ||
-                        receipt.executionMode == "SOLANA_MEMO_FALLBACK_SIGNED"
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ReceiptRow("PREVIEW", "Solana Memo")
-                    } else {
-                        ReceiptRow("ROUTE", "${receipt.symbol} → USDC · ${String.format(Locale.US, "$%.4f", receipt.outAmountUsdc)} est.")
-                        ReceiptRow("SLIPPAGE", "${receipt.slippageBps} bps")
+                        if (receipt.executionMode == "SOLANA_MEMO_PREVIEW_ONLY" ||
+                            receipt.executionMode == "SOLANA_MEMO_FALLBACK_SIGNED"
+                        ) {
+                            ReceiptRow("Preview", "Solana Memo")
+                        } else {
+                            ReceiptRow("Route", "${receipt.symbol} → USDC · ${String.format(Locale.US, "$%.4f", receipt.outAmountUsdc)} est.")
+                            ReceiptRow("Slippage", "${receipt.slippageBps} bps")
+                        }
+                        ReceiptRow("Signer", SolanaTxUtils.truncateAddress(receipt.signerPubkey, 6, 6))
+                        if (receipt.memoText.isNotBlank()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text("Memo", style = MaterialTheme.typography.bodySmall, color = PgColors.TextMuted)
+                                Text(
+                                    text = receipt.memoText,
+                                    style = MonoCodeStyle.copy(fontSize = 10.5.sp, color = PgColors.TextSecondary),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
-                    ReceiptRow("SIGNER", SolanaTxUtils.truncateAddress(receipt.signerPubkey, 6, 6))
-                    if (receipt.memoText.isNotBlank()) {
-                        ReceiptRow("MEMO", receipt.memoText)
-                    }
+
+                    HorizontalDivider(color = PgColors.Divider)
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(PgColors.BgCanvas)
-                            .border(1.dp, PgColors.Border, RoundedCornerShape(6.dp))
-                            .clickable { copyToClipboard(context, "MWA Signature", receipt.signatureBase58) }
-                            .padding(10.dp),
+                            .pgClickable(targetScale = 0.99f) {
+                                copyToClipboard(context, "MWA Signature", receipt.signatureBase58)
+                            }
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("TX SIGNATURE (BASE58)", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.SeekerMint, modifier = Modifier.size(14.dp))
+                            Text("Tx Signature (Base58)", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = PgColors.TextSecondary, modifier = Modifier.size(14.dp))
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = receipt.signatureBase58,
-                            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.SeekerMint),
+                            style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.SeekerMintText),
                         )
                     }
                 }
@@ -735,13 +761,12 @@ fun EmergencyExitSheet(
                     onOpenProofs = { onOpenProofs(state.proofs) },
                 )
 
-                Button(
+                PgOutlineButton(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SurfaceElevated, contentColor = PgColors.TextPrimary),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    borderColor = PgColors.BorderStrong,
                 ) {
-                    Text("Done")
+                    Text("Done", fontWeight = FontWeight.SemiBold)
                 }
                 return@Column
             }
@@ -750,19 +775,19 @@ fun EmergencyExitSheet(
             val memoOnly = tx?.isMemoPreviewOnly == true
             val canBroadcast = tx?.canSignAndSendSwap == true
 
-            // Quote Card
+            // Quote Panel
             if (state.isLoadingQuote) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(120.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PgColors.BgCanvas)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp)),
+                        .height(112.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.SurfaceSubtle)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PgColors.SeekerMint, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PgColors.TextSecondary, strokeWidth = 2.dp)
                         Text("Fetching live Jupiter quote & CoinGecko depth…", style = MaterialTheme.typography.bodySmall, color = PgColors.TextSecondary)
                     }
                 }
@@ -772,10 +797,10 @@ fun EmergencyExitSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(PgColors.BgCanvas)
-                            .border(1.dp, PgColors.Border, RoundedCornerShape(8.dp))
-                            .padding(12.dp),
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PgColors.SurfaceSubtle)
+                            .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -783,27 +808,27 @@ fun EmergencyExitSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("ESTIMATED USDC OUT", style = MonoCodeStyle.copy(fontSize = 10.sp, color = PgColors.TextMuted))
+                            Text("Estimated USDC out", style = MaterialTheme.typography.labelMedium, color = PgColors.TextMuted)
                             Text(
                                 text = if (memoOnly) "--" else String.format(Locale.US, "$%.4f USDC", q.outAmountUsdc),
-                                style = TabularNumberStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PgColors.SafeGreen),
+                                style = TabularNumberStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PgColors.TextPrimary),
                             )
                         }
                         HorizontalDivider(color = PgColors.Divider)
-                        ReceiptRow("Jupiter Route", q.routeLabels.joinToString(" → ").ifBlank { "--" })
-                        ReceiptRow("Price Impact", if (memoOnly) "--" else Formatters.formatPct(q.priceImpactPct))
+                        ReceiptRow("Jupiter route", q.routeLabels.joinToString(" → ").ifBlank { "--" })
+                        ReceiptRow("Price impact", if (memoOnly) "--" else Formatters.formatPct(q.priceImpactPct))
                         if (q.coingeckoReferencePriceUsd > 0.0) {
-                            ReceiptRow("CoinGecko Ref Price", Formatters.formatPrice(q.coingeckoReferencePriceUsd))
+                            ReceiptRow("CoinGecko ref price", Formatters.formatPrice(q.coingeckoReferencePriceUsd))
                         }
                         if (q.coingeckoPoolLiquidityUsd > 0.0) {
-                            ReceiptRow("CoinGecko Pool Depth", Formatters.formatCompactUsd(q.coingeckoPoolLiquidityUsd))
+                            ReceiptRow("CoinGecko pool depth", Formatters.formatCompactUsd(q.coingeckoPoolLiquidityUsd))
                         }
-                        ReceiptRow("Exit Amount (atomic)", q.inAmountAtomic)
+                        ReceiptRow("Exit amount (atomic)", q.inAmountAtomic)
                     }
                 }
             }
 
-            // Slippage selector
+            // Slippage Selector
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -814,18 +839,20 @@ fun EmergencyExitSheet(
                     listOf(100, 150, 300).forEach { bps ->
                         val selected = state.request.slippageBps == bps
                         Surface(
-                            modifier = Modifier.clickable { onChangeSlippage(bps) },
-                            color = if (selected) PgColors.SeekerMintBg else PgColors.BgCanvas,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .pgClickable(targetScale = 0.95f) { onChangeSlippage(bps) },
+                            color = if (selected) PgColors.SurfaceElevated else PgColors.SurfaceSubtle,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, if (selected) PgColors.SeekerMint else PgColors.Border),
+                            border = BorderStroke(1.dp, if (selected) PgColors.BorderStrong else PgColors.Border),
                         ) {
                             Text(
                                 text = "${bps / 100.0}%",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 style = MonoCodeStyle.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) PgColors.SeekerMint else PgColors.TextSecondary,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) PgColors.TextPrimary else PgColors.TextSecondary,
                                 ),
                             )
                         }
@@ -838,14 +865,14 @@ fun EmergencyExitSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PgColors.WatchBg)
-                        .border(1.dp, PgColors.WatchAmber.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                        .padding(11.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.SurfaceSubtle)
+                        .border(1.dp, PgColors.WatchAmber.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = PgColors.WatchAmber, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = PgColors.WatchAmber, modifier = Modifier.size(17.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             if (memoOnly) "Sign-Only Memo Preview · Not Broadcast" else "Dry-Run Only · Not Broadcast",
@@ -869,53 +896,52 @@ fun EmergencyExitSheet(
                 )
             }
 
-            // Action buttons
+            // Action Buttons
             if (walletAddress == null) {
-                Button(
+                PgSolidButton(
                     onClick = onConnectWallet,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PgColors.SeekerMint, contentColor = PgColors.BgCanvas),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    containerColor = PgColors.TextPrimary,
+                    contentColor = PgColors.BgCanvas,
                 ) {
-                    Text("Connect Wallet via MWA", fontWeight = FontWeight.Bold)
+                    Text("Connect Wallet via MWA", fontWeight = FontWeight.SemiBold)
                 }
             } else if (tx != null) {
                 val canSign = !state.isLoadingQuote && !state.isSigning
                 if (canBroadcast) {
-                    Button(
+                    PgSolidButton(
                         onClick = onSignAndSendMainnet,
                         enabled = canSign,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PgColors.CriticalRed, contentColor = PgColors.TextPrimary),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        containerColor = PgColors.CriticalRed,
+                        contentColor = PgColors.TextPrimary,
                     ) {
                         if (state.isSigning) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.TextPrimary, strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(17.dp), color = PgColors.TextPrimary, strokeWidth = 2.dp)
                         } else {
-                            Text("Sign & Send Swap (Mainnet)", fontWeight = FontWeight.Bold)
+                            Text("Sign & Send Swap (Mainnet)", fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    OutlinedButton(
+                    PgOutlineButton(
                         onClick = onSafeSignExit,
                         enabled = canSign,
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, PgColors.Border),
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        borderColor = PgColors.Border,
                     ) {
-                        Text("Sign Preview (Dry-Run)", color = PgColors.TextPrimary)
+                        Text("Sign Preview (Dry-Run)", color = PgColors.TextPrimary, fontWeight = FontWeight.Medium)
                     }
                 } else {
-                    Button(
+                    PgSolidButton(
                         onClick = onSafeSignExit,
                         enabled = canSign && (!memoOnly || !tx.memoFallbackTransactionBase64.isNullOrBlank()),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PgColors.WatchAmber, contentColor = PgColors.BgCanvas),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        containerColor = PgColors.WatchAmber,
+                        contentColor = PgColors.BgCanvas,
                     ) {
                         if (state.isSigning) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(17.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
                         } else {
-                            Text(if (memoOnly) "Sign Memo Preview" else "Sign Preview (Dry-Run)", fontWeight = FontWeight.Bold)
+                            Text(if (memoOnly) "Sign Memo Preview" else "Sign Preview (Dry-Run)", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

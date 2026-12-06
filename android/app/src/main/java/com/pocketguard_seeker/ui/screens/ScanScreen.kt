@@ -9,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,13 +30,11 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -59,12 +56,17 @@ import androidx.core.content.ContextCompat
 import com.pocketguard_seeker.data.ApiProof
 import com.pocketguard_seeker.data.Formatters
 import com.pocketguard_seeker.data.PocketGuardConstants
+import com.pocketguard_seeker.data.RiskGrade
 import com.pocketguard_seeker.data.TokenAudit
-import com.pocketguard_seeker.ui.components.CoinGeckoAttributionBar
+import com.pocketguard_seeker.ui.components.NeutralTag
+import com.pocketguard_seeker.ui.components.PgOutlineButton
+import com.pocketguard_seeker.ui.components.PgSolidButton
+import com.pocketguard_seeker.ui.components.PinnedAttributionFooter
 import com.pocketguard_seeker.ui.components.RiskScoreRing
-import com.pocketguard_seeker.ui.components.StatusTag
 import com.pocketguard_seeker.ui.components.TokenAvatar
 import com.pocketguard_seeker.ui.components.ZxingCameraPreview
+import com.pocketguard_seeker.ui.components.pgAnimateContentSize
+import com.pocketguard_seeker.ui.components.pgClickable
 import com.pocketguard_seeker.ui.theme.MonoCodeStyle
 import com.pocketguard_seeker.ui.theme.PgColors
 import com.pocketguard_seeker.ui.theme.TabularNumberStyle
@@ -100,12 +102,17 @@ fun ScanScreen(
         if (granted) cameraEnabled = true
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(PgColors.BgCanvas),
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "header") {
             Row(
@@ -113,25 +120,30 @@ fun ScanScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    Text("Scan Before You Buy", style = MaterialTheme.typography.titleLarge)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Scan Before You Buy", style = MaterialTheme.typography.titleLarge, color = PgColors.TextPrimary)
                     Text(
-                        "CameraX QR (ZXing) · Paste Mint · System Share Sheet",
+                        "CameraX QR · Paste mint · Share Sheet",
                         style = MaterialTheme.typography.bodySmall,
                         color = PgColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(modifier = Modifier.width(10.dp))
                 Surface(
-                    modifier = Modifier.clickable {
-                        if (hasCameraPerm) {
-                            cameraEnabled = !cameraEnabled
-                        } else {
-                            permLauncher.launch(Manifest.permission.CAMERA)
-                        }
-                    },
-                    color = if (cameraEnabled) PgColors.SeekerMintBg else PgColors.Surface,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .pgClickable(targetScale = 0.96f) {
+                            if (hasCameraPerm) {
+                                cameraEnabled = !cameraEnabled
+                            } else {
+                                permLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                    color = PgColors.SurfaceElevated,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (cameraEnabled) PgColors.SeekerMint else PgColors.Border),
+                    border = BorderStroke(1.dp, if (cameraEnabled) PgColors.BorderStrong else PgColors.Border),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -141,13 +153,14 @@ fun ScanScreen(
                         Icon(
                             imageVector = if (cameraEnabled) Icons.Outlined.CameraAlt else Icons.Outlined.QrCodeScanner,
                             contentDescription = null,
-                            tint = if (cameraEnabled) PgColors.SeekerMint else PgColors.TextPrimary,
-                            modifier = Modifier.size(16.dp),
+                            tint = if (cameraEnabled) PgColors.SeekerMintText else PgColors.TextPrimary,
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = if (cameraEnabled) "Hide QR" else "Scan QR",
                             style = MaterialTheme.typography.labelLarge.copy(
-                                color = if (cameraEnabled) PgColors.SeekerMint else PgColors.TextPrimary,
+                                fontSize = 12.sp,
+                                color = PgColors.TextPrimary,
                             ),
                         )
                     }
@@ -160,17 +173,17 @@ fun ScanScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PgColors.SeekerMintBg)
-                        .border(1.dp, PgColors.SeekerMint.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                        .padding(10.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PgColors.Surface)
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Outlined.Share, contentDescription = null, tint = PgColors.SeekerMint, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Share, contentDescription = null, tint = PgColors.SeekerMint, modifier = Modifier.size(15.dp))
                     Text(
                         text = state.sharedBanner,
-                        style = MaterialTheme.typography.bodySmall.copy(color = PgColors.SeekerMint),
+                        style = MaterialTheme.typography.bodySmall.copy(color = PgColors.TextPrimary),
                     )
                 }
             }
@@ -188,15 +201,12 @@ fun ScanScreen(
             }
         }
 
-        // Paste / Input Box + Quick Sample Chips
+        // Flat Input Panel + Quick Sample Chips (no outer card wrapper — eliminates nested borders)
         item(key = "input_panel") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PgColors.Surface)
-                    .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
+                    .pgAnimateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedTextField(
@@ -204,6 +214,7 @@ fun ScanScreen(
                     onValueChange = onInputChange,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    textStyle = MonoCodeStyle.copy(fontSize = 13.sp, color = PgColors.TextPrimary),
                     placeholder = {
                         Text("Paste Solana mint or X/Telegram link…", color = PgColors.TextMuted, fontSize = 13.sp)
                     },
@@ -219,43 +230,55 @@ fun ScanScreen(
                                 }
                             },
                         ) {
-                            Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste", tint = PgColors.SeekerMint, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste", tint = PgColors.TextSecondary, modifier = Modifier.size(18.dp))
                         }
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PgColors.SeekerMint,
+                        focusedBorderColor = PgColors.BorderStrong,
                         unfocusedBorderColor = PgColors.Border,
-                        focusedContainerColor = PgColors.BgCanvas,
-                        unfocusedContainerColor = PgColors.BgCanvas,
+                        focusedContainerColor = PgColors.Surface,
+                        unfocusedContainerColor = PgColors.Surface,
                         focusedTextColor = PgColors.TextPrimary,
                         unfocusedTextColor = PgColors.TextPrimary,
                     ),
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
+                val hasResult = state.audit != null
+                if (hasResult) {
+                    PgOutlineButton(
                         onClick = { onRunAudit(state.inputMint) },
                         enabled = state.inputMint.isNotBlank() && !state.isScanning,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PgColors.SeekerMint, contentColor = PgColors.BgCanvas),
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        borderColor = PgColors.BorderStrong,
                     ) {
                         if (state.isScanning) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), color = PgColors.TextPrimary, strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Scanning RPC + CoinGecko…", fontWeight = FontWeight.Bold)
+                            Text("Scanning RPC + CoinGecko…", fontWeight = FontWeight.Medium)
                         } else {
-                            Text("Audit Token Risk", fontWeight = FontWeight.Bold)
+                            Text("Audit Token Risk", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else {
+                    PgSolidButton(
+                        onClick = { onRunAudit(state.inputMint) },
+                        enabled = state.inputMint.isNotBlank() && !state.isScanning,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        containerColor = PgColors.TextPrimary,
+                        contentColor = PgColors.BgCanvas,
+                    ) {
+                        if (state.isScanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), color = PgColors.BgCanvas, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Scanning RPC + CoinGecko…", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text("Audit Token Risk", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
 
-                // Quick-test chips for instant verification
+                // Quick-test token chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -266,22 +289,25 @@ fun ScanScreen(
                         "BONK" to PocketGuardConstants.BONK_MINT,
                         "SOL" to PocketGuardConstants.SOL_MINT,
                     ).forEach { (sym, mint) ->
+                        val isActive = state.inputMint == mint
                         Surface(
-                            modifier = Modifier.clickable {
-                                onInputChange(mint)
-                                onRunAudit(mint)
-                            },
-                            color = PgColors.BgCanvas,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .pgClickable(targetScale = 0.95f) {
+                                    onInputChange(mint)
+                                    onRunAudit(mint)
+                                },
+                            color = if (isActive) PgColors.SurfaceElevated else PgColors.Surface,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, PgColors.Border),
+                            border = BorderStroke(1.dp, if (isActive) PgColors.BorderStrong else PgColors.Border),
                         ) {
                             Text(
                                 text = sym,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 style = MonoCodeStyle.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (sym == "SKR") PgColors.SeekerMint else PgColors.TextSecondary,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isActive) PgColors.TextPrimary else PgColors.TextSecondary,
                                 ),
                             )
                         }
@@ -293,9 +319,9 @@ fun ScanScreen(
         if (!state.error.isNullOrBlank()) {
             item(key = "error") {
                 Surface(
-                    color = PgColors.CriticalBg,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.45f)),
+                    color = PgColors.CriticalSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, PgColors.CriticalRed.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -314,11 +340,12 @@ fun ScanScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .pgAnimateContentSize()
+                        .clip(RoundedCornerShape(12.dp))
                         .background(PgColors.Surface)
-                        .border(1.dp, PgColors.forGrade(audit.riskGrade).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -330,16 +357,26 @@ fun ScanScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            TokenAvatar(symbol = audit.symbol, imageUrl = audit.imageUrl, isSeekerNative = audit.isSeekerNative, size = 38.dp)
+                            TokenAvatar(symbol = audit.symbol, imageUrl = audit.imageUrl, isSeekerNative = audit.isSeekerNative, size = 36.dp)
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(audit.symbol, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                                    if (audit.isSeekerNative) StatusTag("SEEKER", PgColors.SeekerMint)
+                                    Text(audit.symbol, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                                    if (audit.isSeekerNative) NeutralTag("Seeker")
                                 }
-                                Text(
-                                    text = "${Formatters.formatPrice(audit.priceUsd)} · ${Formatters.formatPct(audit.change24hPct)}",
-                                    style = TabularNumberStyle.copy(fontSize = 13.sp, color = PgColors.TextSecondary),
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = Formatters.formatPrice(audit.priceUsd),
+                                        style = TabularNumberStyle.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = PgColors.TextPrimary),
+                                    )
+                                    Text(
+                                        text = Formatters.formatPct(audit.change24hPct),
+                                        style = TabularNumberStyle.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (audit.change24hPct >= 0) PgColors.SafeGreen else PgColors.CriticalRed,
+                                        ),
+                                    )
+                                }
                                 Text(
                                     text = audit.name,
                                     style = MaterialTheme.typography.bodySmall,
@@ -349,14 +386,14 @@ fun ScanScreen(
                                 )
                             }
                         }
-                        RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 82.dp)
+                        RiskScoreRing(score = audit.riskScore, grade = audit.riskGrade, size = 80.dp)
                     }
 
                     if (audit.recommendedAction.isNotBlank()) {
                         Text(
                             text = audit.recommendedAction,
                             style = MaterialTheme.typography.bodySmall,
-                            color = PgColors.TextPrimary,
+                            color = PgColors.TextSecondary,
                         )
                     }
 
@@ -364,37 +401,49 @@ fun ScanScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedButton(
+                        PgOutlineButton(
                             onClick = { onAddGuard(audit) },
-                            modifier = Modifier.weight(1f).height(42.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, PgColors.SeekerMint.copy(alpha = 0.6f)),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            borderColor = PgColors.BorderStrong,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                         ) {
-                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = PgColors.SeekerMint, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = PgColors.TextSecondary, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Add Drain Guard", color = PgColors.SeekerMint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Add Guard", color = PgColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
-                        Button(
+                        val isUrgent = audit.riskGrade == RiskGrade.CRITICAL || audit.riskGrade == RiskGrade.ALERT_ACTIVE
+                        PgSolidButton(
                             onClick = { onSwapViaMwa(audit) },
-                            modifier = Modifier.weight(1f).height(42.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PgColors.CriticalRed, contentColor = PgColors.TextPrimary),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            containerColor = if (isUrgent) PgColors.CriticalRed else PgColors.TextPrimary,
+                            contentColor = if (isUrgent) PgColors.TextPrimary else PgColors.BgCanvas,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                         ) {
-                            Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Swap via MWA", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("Swap via MWA", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
 
-                    Text(
-                        text = "Open Full OHLCV Chart & Top Holders →",
+                    HorizontalDivider(color = PgColors.Divider)
+                    Row(
                         modifier = Modifier
-                            .clickable { onOpenFullDetail(audit.mint) }
-                            .padding(top = 2.dp),
-                        style = MonoCodeStyle.copy(fontSize = 11.sp, color = PgColors.SeekerMint),
-                    )
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .pgClickable(targetScale = 0.985f) { onOpenFullDetail(audit.mint) }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Open OHLCV Chart & Top Holders",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = PgColors.TextPrimary),
+                        )
+                        Text(
+                            text = "→",
+                            style = MonoCodeStyle.copy(fontSize = 13.sp, color = PgColors.TextSecondary),
+                        )
+                    }
                 }
             }
 
@@ -412,15 +461,15 @@ fun ScanScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(PgColors.Surface)
-                        .border(1.dp, PgColors.Border, RoundedCornerShape(10.dp))
+                        .border(1.dp, PgColors.Border, RoundedCornerShape(12.dp))
                         .padding(16.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Tip: Share straight from X or Telegram", style = MaterialTheme.typography.titleSmall)
+                        Text("Share from X or Telegram", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                         Text(
-                            "PocketGuard registers Android's system Share Sheet receiver. Share any Solana token link or mint address from another app to immediately run a 4-point CoinGecko + Solana RPC risk verdict before buying.",
+                            "PocketGuard registers Android's system Share Sheet receiver. Share any Solana token link or mint address to run a 4-point CoinGecko and Solana RPC audit before buying.",
                             style = MaterialTheme.typography.bodySmall,
                             color = PgColors.TextSecondary,
                         )
@@ -428,12 +477,10 @@ fun ScanScreen(
                 }
             }
         }
-
-        item(key = "attribution") {
-            CoinGeckoAttributionBar(
-                proofCount = state.proofs.size,
-                onOpenProofs = { onOpenProofs(state.proofs) },
-            )
-        }
+    }
+    PinnedAttributionFooter(
+        proofCount = state.proofs.size,
+        onOpenProofs = { onOpenProofs(state.proofs) },
+    )
     }
 }
